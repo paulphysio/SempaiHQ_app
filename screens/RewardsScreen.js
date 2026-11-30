@@ -147,7 +147,7 @@ export default function RewardsScreen() {
           {[
             ['book-open', 'Read chapters and be active to earn points (100 per new chapter).'],
             ['chart-pie', 'Every 10 days the pool is shared by points: your points ÷ everyone\'s × pool.'],
-            ['wallet', `Paid straight to your wallet. Under ${fmt(minPayout)} SMP, or no wallet yet? It carries over.`],
+            ['wallet', `Paid straight to your wallet. Under ${fmt(minPayout)} SMP, no wallet, or no SMP in your wallet yet? Your share carries over to the next cycle.`],
           ].map(([icon, text]) => (
             <View key={icon} style={s.howRow}>
               <View style={s.howIcon}><FontAwesome5 name={icon} size={12} color={colors.accent} solid /></View>

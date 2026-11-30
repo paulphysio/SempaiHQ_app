@@ -7,6 +7,7 @@ import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { useGoogleAuth } from './GoogleAuthProvider';
+import { useAuth } from '../context/AuthContext';
 import { EmbeddedWalletContext } from './ConnectButtonEnhanced';
 import { supabase } from '../services/supabaseClient';
 import { useTheme } from '../context/ThemeContext';
@@ -204,7 +205,12 @@ Group.displayName = 'Group';
 const GlobalSidebar = ({ isVisible, onClose }) => {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { session, signOut } = useGoogleAuth();
+  const { signOut: googleSignOut } = useGoogleAuth();
+  const { isAuthenticated, signOut: appSignOut } = useAuth();
+  const signOut = async () => {
+    try { await googleSignOut?.(); } catch (_) {}
+    await appSignOut?.(); // clears the saved account; the wallet provider then drops the wallet
+  };
   const walletContext = useContext(EmbeddedWalletContext);
   const { isDark, colors } = useTheme();
   const styles = useMemo(() => getGlobalSidebarStyles(isDark), [isDark]);
@@ -415,7 +421,7 @@ const GlobalSidebar = ({ isVisible, onClose }) => {
 
           {/* footer */}
           <Animated.View style={[styles.footer, cascade(2)]}>
-            {session ? (
+            {isAuthenticated ? (
               <Pressable onPress={confirmSignOut} style={styles.signOut} accessibilityRole="button" hitSlop={6}>
                 <FontAwesome5 name="sign-out-alt" size={15} color={colors.danger} />
                 <Text style={styles.signOutText}>Sign out</Text>

@@ -9,10 +9,10 @@
 import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { View, Text, ActivityIndicator, StyleSheet, Linking } from 'react-native';
 import { FontAwesome5 } from '@expo/vector-icons';
-import { PublicKey, Transaction } from '@solana/web3.js';
+import { Connection, PublicKey, Transaction } from '@solana/web3.js';
+import { RPC_URL } from '../../constants';
 import {
   getAssociatedTokenAddressSync,
-  createAssociatedTokenAccountIdempotentInstruction,
   createTransferCheckedInstruction,
 } from '@solana/spl-token';
 import { useTheme } from '../../context/ThemeContext';
@@ -23,6 +23,7 @@ import { toast } from '../Toast';
 import { gelAlert } from '../gel/GelAlert';
 
 const SMP_DECIMALS = 6;
+const connection = new Connection(RPC_URL, 'confirmed');
 const fmt = (n) => Math.floor(Number(n || 0)).toLocaleString();
 const dateOf = (iso) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : '');
 
@@ -56,26 +57,56 @@ export default function AdminPayouts() {
   const sendBatch = async (b) => {
     const payer = wallet?.wallet?.publicKey;
     if (!payer) return toast.error('Connect the wallet that holds the reward SMP first');
+    const key = `${b.cycle_no}:${b.batch_no}`;
+    const mint = new PublicKey(data.mint);
+
+    // Only readers who already have an SMP token account are paid now (no account rent from the pool);
+    // the others carry their share into their next cycle.
+    setBusy(key);
+    let ready = [];
+    let noAccount = [];
+    try {
+      const withAta = b.recipients.map((r) => {
+        try { return { r, ata: getAssociatedTokenAddressSync(mint, new PublicKey(r.wallet), true) }; } catch { return { r, ata: null }; }
+      });
+      const infos = await connection.getMultipleAccountsInfo(withAta.filter((x) => x.ata).map((x) => x.ata));
+      let i = 0;
+      for (const x of withAta) {
+        const info = x.ata ? infos[i++] : null;
+        (info ? ready : noAccount).push({ ...x.r, ata: x.ata });
+      }
+    } catch (e) {
+      setBusy(null);
+      return toast.error(`Couldn't check token accounts: ${e?.message || e}`);
+    }
+    setBusy(null);
+
+    const readyTotal = ready.reduce((a, r) => a + Number(r.amount_smp), 0);
     const ok = await new Promise((resolve) => gelAlert(
       `Send batch ${b.batch_no + 1}?`,
-      `${b.recipients.length} readers · ${fmt(b.total_smp)} SMP from your wallet (${payer.toString().slice(0, 4)}…${payer.toString().slice(-4)}). Your wallet will ask you to approve.`,
-      [{ text: 'Cancel', style: 'cancel', onPress: () => resolve(false) }, { text: 'Sign & send', onPress: () => resolve(true) }],
-      { onDismiss: () => resolve(false) },
+      (ready.length
+        ? `${ready.length} readers · ${fmt(readyTotal)} SMP from your wallet (${payer.toString().slice(0, 4)}…${payer.toString().slice(-4)}). Your wallet will ask you to approve.`
+        : 'Nobody in this batch can be paid yet.')
+        + (noAccount.length ? `\n\n${noAccount.length} reader${noAccount.length === 1 ? ' has' : 's have'} no SMP token account yet — their share carries over to the next cycle.` : ''),
+      [{ text: 'Cancel', style: 'cancel', onPress: () => resolve(false) }, { text: ready.length ? 'Sign & send' : 'Carry over', onPress: () => resolve(true) }],
     ));
     if (!ok) return;
-    const key = `${b.cycle_no}:${b.batch_no}`;
     setBusy(key);
     try {
-      const mint = new PublicKey(data.mint);
+      if (noAccount.length) {
+        const res = await readerAction('rewards_carry_over', { cycle_no: b.cycle_no, batch_no: b.batch_no, ids: noAccount.map((r) => r.id) });
+        if (!res.ok) throw new Error(res.error || 'Could not carry over');
+        if (!ready.length) {
+          toast.success(`${res.carried} reader${res.carried === 1 ? '' : 's'} carried to the next cycle`);
+          return load();
+        }
+      }
       const fromAta = getAssociatedTokenAddressSync(mint, payer);
       const tx = new Transaction();
-      for (const r of b.recipients) {
-        const owner = new PublicKey(r.wallet);
-        const ata = getAssociatedTokenAddressSync(mint, owner, true);
-        tx.add(createAssociatedTokenAccountIdempotentInstruction(payer, ata, owner, mint));
+      for (const r of ready) {
         // round up by a hair so float rounding never leaves a reader 1 unit short
         const units = BigInt(Math.ceil(Number(r.amount_smp) * 10 ** SMP_DECIMALS));
-        tx.add(createTransferCheckedInstruction(fromAta, mint, ata, payer, units, SMP_DECIMALS));
+        tx.add(createTransferCheckedInstruction(fromAta, mint, r.ata, payer, units, SMP_DECIMALS));
       }
       tx.feePayer = payer;
       const signature = await wallet.signAndSendTransaction(tx);

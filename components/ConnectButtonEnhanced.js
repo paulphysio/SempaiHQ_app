@@ -24,7 +24,7 @@ import {
 } from '../services/walletVault';
 import { readerAction } from '../services/readerActions';
 import {
-  isWalletAppAvailable, loadMwaWallet, forgetMwaWallet, connectMobileWallet,
+  isWalletAppAvailable, loadMwaWallet, forgetMwaWallet, connectMobileWallet, signInWithMobileWallet,
   signMessageWithMobileWallet, signTransactionWithMobileWallet,
 } from '../services/mobileWallet';
 
@@ -755,6 +755,11 @@ export const EmbeddedWalletProvider = ({ children }) => {
 
   /** Use a wallet app (Seeker Seed Vault, Phantom…) as this account's wallet. */
   const connectWalletApp = useCallback(async () => {
+    // Not signed in (guest / signed out)? The wallet signs them in — no Google needed.
+    if (!user || user.isGuest) {
+      const { address } = await signInWithMobileWallet();
+      return address; // the account change restores this wallet (restoreWallet)
+    }
     const { address } = await connectMobileWallet();
     setWallet({ publicKey: new solanaWeb3.PublicKey(address) });
     setSecretKey(null);
@@ -762,7 +767,15 @@ export const EmbeddedWalletProvider = ({ children }) => {
     setWalletType(WALLET_TYPES.MWA);
     try { await AsyncStorage.setItem('walletAddress', address); } catch (_) {}
     return address;
-  }, []);
+  }, [user]);
+
+  // Signing out also drops the wallet from this device (keys, wallet-app link, the open wallet).
+  const prevUserId = React.useRef(user && !user.isGuest ? user.id : null);
+  useEffect(() => {
+    const id = user && !user.isGuest ? user.id : null;
+    if (prevUserId.current && !id) disconnectWallet();
+    prevUserId.current = id;
+  }, [user, disconnectWallet]);
 
   const signAndSendTransaction = useCallback(async (transaction, inputPassword) => {
     try {
@@ -1594,10 +1607,10 @@ const WalletConnectionModal = ({ isVisible, onClose }) => {
             description="Seeker's Seed Vault, Phantom or Solflare. Your key stays in that app — it asks you to approve each payment."
             onPress={async () => {
               if (!(await confirmWalletChange())) return;
+              onClose(); // messages and the wallet's own window must not sit behind this sheet
               try {
                 await walletContext.connectWalletApp();
                 toast.success('Wallet connected');
-                onClose();
               } catch (e) {
                 toast.error(e?.message || 'Could not connect your wallet');
               }

@@ -234,7 +234,7 @@ export const GoogleAuthProvider = ({ children }) => {
   const signOut = async () => {
     try {
       setLoading(true);
-      await GoogleSignin.signOut();
+      try { await GoogleSignin.signOut(); } catch (_) { /* not signed in with Google (wallet sign-in, web) */ }
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       await AsyncStorage.removeItem('@user');

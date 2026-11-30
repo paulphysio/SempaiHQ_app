@@ -921,6 +921,22 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     return { pool_smp: pool };
   },
 
+  /** Readers with no SMP token account yet aren't paid this round: their share carries into their next cycle. */
+  async rewards_carry_over({ user, isAdmin }, p) {
+    if (!isAdmin) throw new Refuse("Admins only", 403);
+    const cycleNo = Number(p.cycle_no), batchNo = Number(p.batch_no);
+    const ids = (Array.isArray(p.ids) ? p.ids : []).map(Number).filter((n: number) => Number.isInteger(n) && n > 0).slice(0, 50);
+    if (!Number.isInteger(cycleNo) || !Number.isInteger(batchNo) || !ids.length) throw new Refuse("Bad request");
+    const { data: moved, error } = await admin.from("reward_payouts").update({ status: "rolled_over", batch_no: null })
+      .in("id", ids).eq("cycle_no", cycleNo).eq("batch_no", batchNo).eq("status", "pending").select("id, amount_smp");
+    if (error) throw new Error(error.message);
+    const { count } = await admin.from("reward_payouts").select("id", { count: "exact", head: true }).eq("cycle_no", cycleNo).eq("status", "pending");
+    if (!count) await admin.from("reward_cycles").update({ status: "paid" }).eq("cycle_no", cycleNo);
+    await logEvent({ destination_user_id: user.id, event_type: "reward_carry_over", amount_change: 0, source_currency: "SMP",
+      event_details: `reward_cycle:${cycleNo}:batch:${batchNo}:no_token_account:${(moved || []).length}` });
+    return { carried: (moved || []).length };
+  },
+
   /** A co-founder sent a batch from their wallet: check every transfer on-chain, then mark it paid. */
   async rewards_batch_confirm({ user, isAdmin }, p) {
     if (!isAdmin) throw new Refuse("Admins only", 403);
