@@ -71,7 +71,7 @@ async function caller(req: Request) {
 
   const { data: wallets } = await admin.from("user_wallets").select("address").eq("user_id", row.id);
   const myWallets = new Set(uniq([row.wallet_address, ...(wallets || []).map((w: any) => w.address)]));
-  return { user: row, authId: authUser.id, myWallets, isAdmin: !!row.isSuperuser };
+  return { user: row, authId: authUser.id, authUser, myWallets, isAdmin: !!row.isSuperuser };
 }
 
 // ─── helpers ───────────────────────────────────────────────────────────────
@@ -762,6 +762,111 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
       event_details: `wallet_secured:${oldAddress || "new"}->${address}`.slice(0, 255), wallet_address: address,
     });
     return { secured: true, address, oldAddress, moved };
+  },
+
+  // ─── Wallet apps (Seeker Seed Vault, Phantom… via Mobile Wallet Adapter) ───
+  // The key stays in the wallet app; the account just records the address.
+  // Proof: the account signed in WITH this wallet (Supabase checked the
+  // signature), or the wallet signed "SempaiHQ: link wallet <addr> for <id> at <ts>".
+  async wallet_link_external({ user, authId, authUser }, p) {
+    const address = String(p.address || "").trim();
+    let pub: Uint8Array | null = null;
+    try { pub = bs58.decode(address); } catch { pub = null; }
+    if (!pub || pub.length !== 32) throw new Refuse("Invalid wallet address");
+
+    const signedInWithIt = (authUser?.identities || []).some((i: any) =>
+      i?.provider === "web3" && JSON.stringify(i?.identity_data || {}).includes(address));
+    let ok = signedInWithIt;
+    if (!ok && p.signature) {
+      const ts = Number(p.ts);
+      if (!Number.isFinite(ts) || Math.abs(Date.now() - ts) > 10 * 60 * 1000) throw new Refuse("This request expired — please try again");
+      try {
+        const sig = bs58.decode(String(p.signature));
+        for (const id of uniq([authId, user.id])) {
+          const msg = new TextEncoder().encode(`SempaiHQ: link wallet ${address} for ${id} at ${ts}`);
+          if (nacl.sign.detached.verify(msg, sig, pub)) { ok = true; break; }
+        }
+      } catch { ok = false; }
+      if (!ok) throw new Refuse("Couldn't verify your wallet");
+    }
+    if (!ok) throw new Refuse("needs_signature", 403);
+
+    if (user.wallet_address === address) return { linked: true, address };
+    const { data: taken } = await admin.from("users").select("id").eq("wallet_address", address).neq("id", user.id).limit(1);
+    if (taken?.length) throw new Refuse("That wallet belongs to another account");
+    if (user.wallet_address) {
+      // Switching wallets moves history and needs the funds moved first — not done from here.
+      throw new Refuse(`This account already uses the wallet ${user.wallet_address.slice(0, 4)}…${user.wallet_address.slice(-4)}`);
+    }
+    const { error } = await admin.from("users").update({ wallet_address: address }).eq("id", user.id);
+    if (error) throw new Error(error.message);
+    await logEvent({
+      destination_user_id: user.id, event_type: "wallet_linked", amount_change: 0, source_currency: "SOL",
+      event_details: `wallet_linked:${signedInWithIt ? "web3" : "signed"}:${address}`.slice(0, 255), wallet_address: address,
+    });
+    return { linked: true, address };
+  },
+
+  // ─── Activity (admin dashboard) ──────────────────────────────────────────
+  /** "I'm here" — the app sends it every couple of minutes while open. */
+  async ping({ user }) {
+    await admin.from("users").update({ last_seen_at: new Date().toISOString() }).eq("id", user.id);
+    return { pong: true };
+  },
+
+  /** Online now, new and monthly-active readers, plus who they are. Admins only. */
+  async admin_stats({ user, isAdmin }) {
+    if (!isAdmin) throw new Refuse("Admins only", 403);
+    const now = Date.now();
+    const MIN = 60_000, DAY = 86_400_000, WAT = 3_600_000; // days run midnight to midnight Lagos time
+    const ago = (ms: number) => new Date(now - ms).toISOString();
+    const todayStart = Math.floor((now + WAT) / DAY) * DAY - WAT;
+    const lagos = new Date(now + WAT);
+    const monthStart = Date.UTC(lagos.getUTCFullYear(), lagos.getUTCMonth(), 1) - WAT;
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const count = async (build: (q: any) => any) => {
+      const { count: n, error } = await build(admin.from("users").select("id", { count: "exact", head: true }));
+      if (error) throw new Error(error.message);
+      return n || 0;
+    };
+    const PROFILE = 'id, name, image, wallet_address, created_at, last_seen_at, weekly_points, "isWriter", "isArtist", "isSuperuser"';
+
+    const [total, online, active24h, active7d, monthly, newToday, new7d, new30d, newThisMonth, withWallet] = await Promise.all([
+      count((q) => q),
+      count((q) => q.gte("last_seen_at", ago(5 * MIN))),
+      count((q) => q.gte("last_seen_at", ago(DAY))),
+      count((q) => q.gte("last_seen_at", ago(7 * DAY))),
+      count((q) => q.gte("last_seen_at", ago(30 * DAY))),
+      count((q) => q.gte("created_at", iso(todayStart))),
+      count((q) => q.gte("created_at", ago(7 * DAY))),
+      count((q) => q.gte("created_at", ago(30 * DAY))),
+      count((q) => q.gte("created_at", iso(monthStart))),
+      count((q) => q.not("wallet_address", "is", null)),
+    ]);
+
+    // New sign-ups per day, last 30 days (oldest first)
+    const firstDay = todayStart - 29 * DAY;
+    const { data: recent } = await admin.from("users").select("created_at").gte("created_at", iso(firstDay)).limit(20000);
+    const perDay = Array.from({ length: 30 }, (_, i) => ({ day: iso(firstDay + i * DAY).slice(0, 10), n: 0 }));
+    for (const r of recent || []) {
+      const i = Math.floor((new Date(r.created_at).getTime() - firstDay) / DAY);
+      if (i >= 0 && i < 30) perDay[i].n++;
+    }
+
+    const [{ data: onlineUsers }, { data: newest }, { data: me }] = await Promise.all([
+      admin.from("users").select(PROFILE).gte("last_seen_at", ago(5 * MIN)).order("last_seen_at", { ascending: false }).limit(60),
+      admin.from("users").select(PROFILE).order("created_at", { ascending: false }).limit(25),
+      admin.from("users").select(PROFILE + ", email").eq("id", user.id).maybeSingle(),
+    ]);
+
+    return {
+      at: new Date(now).toISOString(),
+      counts: { total, online, active24h, active7d, monthly, newToday, new7d, new30d, newThisMonth, withWallet },
+      perDay,
+      onlineUsers: onlineUsers || [],
+      newest: newest || [],
+      me,
+    };
   },
 
   async reward_timer_reset() {

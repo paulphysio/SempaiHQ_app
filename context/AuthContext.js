@@ -12,6 +12,26 @@ const SESSION_EXPIRY_BUFFER = 5 * 60 * 1000; // 5 minutes buffer before session 
 
 const AuthContext = createContext();
 
+/** Wallet address of an account that signed in with a wallet (Seeker / Phantom), if any. */
+function web3AddressOf(authUser) {
+  const ids = authUser?.identities || [];
+  for (const i of ids) {
+    const d = i?.identity_data || {};
+    const a = d.address || d.custom_claims?.address || (typeof d.sub === 'string' ? d.sub.split(':').pop() : null);
+    if (i?.provider === 'web3' && a) return a;
+  }
+  return authUser?.user_metadata?.custom_claims?.address || null;
+}
+
+/** Display name: Google name → email name → "Reader 7xKX…9fQ2" for wallet sign-ins. */
+function displayNameOf(authUser) {
+  const full = authUser?.user_metadata?.full_name || authUser?.user_metadata?.name;
+  if (full) return full;
+  if (authUser?.email) return authUser.email.split('@')[0];
+  const a = web3AddressOf(authUser);
+  return a ? `Reader ${a.slice(0, 4)}…${a.slice(-4)}` : 'Reader';
+}
+
 const secureStore = {
   setItemAsync: async (key, value) => {
     try {
@@ -138,8 +158,8 @@ export const AuthProvider = ({ children }) => {
           .from('users')
           .insert({
             id: userData.id,
-            email: userData.email,
-            name: userData.user_metadata?.full_name || userData.email.split('@')[0],
+            email: userData.email || null,
+            name: displayNameOf(userData),
             has_updated_profile: false,
           });
         if (insertError) throw insertError;
@@ -147,8 +167,10 @@ export const AuthProvider = ({ children }) => {
 
       const syncedUser = {
         id: userData.id,
-        email: userData.email,
-        name: userData.user_metadata?.full_name || userData.email.split('@')[0],
+        email: userData.email || null,
+        // Google accounts keep their Google name as before; wallet accounts use the name they set in the app.
+        name: (userData.email || userData.user_metadata?.full_name) ? displayNameOf(userData) : (existingUser?.name || displayNameOf(userData)),
+        walletSignIn: web3AddressOf(userData) || undefined,
         isGuest: false,
       };
       console.log('[syncUserWithDatabase] Synced user:', syncedUser);

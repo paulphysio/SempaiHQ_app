@@ -203,7 +203,7 @@ const MangaPageScreen = () => {
       }
 
       const edgeUrl = `${FUNCTIONS_URL}/withdraw-smp`;
-      const privateKey = secretKey;
+      const privateKey = secretKey || walletContext?.messageSigner; // key on this phone, or the wallet app signs
       if (!privateKey) throw new Error('Wallet private key not available. Please reconnect your wallet.');
 
       const response = await callSignedEdgeFunction(

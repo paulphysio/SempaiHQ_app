@@ -47,11 +47,18 @@ const WEB_SHIMS = {
   'expo-navigation-bar': 'expo-navigation-bar.js',
   '@react-native-google-signin/google-signin': 'google-signin.js',
   'expo-secure-store': 'expo-secure-store.js',
+  '@solana-mobile/mobile-wallet-adapter-protocol-web3js': 'mobile-wallet-adapter.js', // phones only
 };
+// Mobile Wallet Adapter imports "<pkg>/encoding" through package "exports", which this Metro
+// version doesn't read — point it at the phone build of that file.
+const MWA_ENCODING = '@solana-mobile/mobile-wallet-adapter-protocol/encoding';
 const defaultResolve = config.resolver.resolveRequest;
 config.resolver.resolveRequest = (context, moduleName, platform) => {
   if (platform === 'web' && WEB_SHIMS[moduleName]) {
     return { type: 'sourceFile', filePath: path.join(__dirname, 'web', 'shims', WEB_SHIMS[moduleName]) };
+  }
+  if (moduleName === MWA_ENCODING && platform !== 'web') {
+    return { type: 'sourceFile', filePath: path.join(__dirname, 'node_modules', '@solana-mobile', 'mobile-wallet-adapter-protocol', 'lib', 'cjs', 'encoding.native.js') };
   }
   return defaultResolve
     ? defaultResolve(context, moduleName, platform)

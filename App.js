@@ -50,6 +50,7 @@ import { GelAlertHost } from './components/gel/GelAlert';
 import OfflineBanner from './components/OfflineBanner';
 import { withScreenBoundary } from './components/ScreenBoundary';
 import WalletSecurityGate from './components/wallet/WalletSecurityGate';
+import { startHeartbeat } from './services/heartbeat';
 
 // Every screen gets its own crash guard (see components/ScreenBoundary).
 const GuardedHome = withScreenBoundary(HomeScreen, 'Home');
@@ -236,6 +237,10 @@ const AppContent = ({ setIsStatusBarHidden }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [currentRoute, setCurrentRoute] = useState(null);
   const navigationRef = useNavigationContainerRef();
+
+  // Online / monthly-active counts for the admin dashboard (signed-in readers only).
+  const signedInId = user && !user.isGuest ? user.id : null;
+  useEffect(() => (signedInId ? startHeartbeat() : undefined), [signedInId]);
 
   useNavigationHandler(() => {
     setShowWelcome(false);

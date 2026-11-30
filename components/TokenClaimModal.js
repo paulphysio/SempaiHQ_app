@@ -123,7 +123,7 @@ const TokenClaimModal = ({ visible, onClose, onTokenClaim, userId }) => {
     try {
       // Get wallet address and private key
       const walletAddress = wallet?.publicKey;
-      const privateKey = secretKey;
+      const privateKey = secretKey || walletContext?.messageSigner; // key on this phone, or the wallet app signs
 
       if (!walletAddress || !privateKey) {
         throw new Error('Wallet not connected. Please connect your wallet first.');

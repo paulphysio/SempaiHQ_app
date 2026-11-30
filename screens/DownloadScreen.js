@@ -8,7 +8,7 @@ import { GelButton } from '../components/gel/GelKit';
 
 import { SITE_API } from '../constants';
 const API_BASE_URL = SITE_API;
-const CURRENT_APK = { version: '1.2', download_url: 'https://expo.dev/artifacts/eas/Q2385iBn-h5Wle32oDRBkC_FrvANXme-O-Rz0lErlFQ.apk', created_at: '2026-11-14T00:00:00.000Z' };
+const CURRENT_APK = { version: '1.2', download_url: 'https://sempaihq.com/apk/latest', created_at: '2026-11-14T00:00:00.000Z' };
 
 const DownloadScreen = () => {
   const { isDark, colors } = useTheme();

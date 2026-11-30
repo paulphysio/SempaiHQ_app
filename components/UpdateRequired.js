@@ -4,7 +4,7 @@ import React from 'react';
 import { Platform, View, Text, Pressable, Linking, Image } from 'react-native';
 
 export const MIN_NATIVE_BUILD = 45; // the two newest builds (45, 46) keep getting updates
-export const APK_URL = 'https://expo.dev/artifacts/eas/Q2385iBn-h5Wle32oDRBkC_FrvANXme-O-Rz0lErlFQ.apk'; // build 46 (v1.2)
+export const APK_URL = 'https://sempaihq.com/apk/latest'; // always the newest APK (website redirect → GitHub Release)
 
 // Startup-safe: any failure means "don't block".
 export function isDeprecatedBuild() {

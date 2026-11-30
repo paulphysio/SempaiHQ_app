@@ -15,6 +15,12 @@ import GelOrb from './nav/GelOrb';
 import { BrandBackdrop, BrandMark, SCREEN_W } from './brand/Brand';
 import { radius, space } from '../theme/tokens';
 import { haptics } from '../utils/haptics';
+import { FontAwesome5 } from '@expo/vector-icons';
+import { isMwaAvailable, isSeekerDevice, signInWithMobileWallet } from '../services/mobileWallet';
+
+// Checked once: does this APK have wallet-app support, and is this a Seeker?
+const WALLET_APP = isMwaAvailable();
+const SEEKER = WALLET_APP && isSeekerDevice();
 
 /*
  * First-timer screen (shown after the intro to anyone not signed in).
@@ -50,6 +56,7 @@ const SignIn = ({ onSkip }) => {
   const [showTokenModal, setShowTokenModal] = useState(false);
   const [slide, setSlide] = useState(0);
   const [skipping, setSkipping] = useState(false);
+  const [walletBusy, setWalletBusy] = useState(false);
   const enter = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -103,7 +110,45 @@ const SignIn = ({ onSkip }) => {
     }
   };
 
-  const busy = googleLoading || skipping || isAuthenticated;
+  // Seeker / Phantom / Solflare: one approval in the wallet signs you in — no Google needed.
+  const handleWallet = async () => {
+    haptics.tap();
+    setWalletBusy(true);
+    try {
+      await signInWithMobileWallet();
+    } catch (e) {
+      toast.error(e?.message || 'Wallet sign-in failed');
+    } finally {
+      setWalletBusy(false);
+    }
+  };
+
+  const busy = googleLoading || skipping || walletBusy || isAuthenticated;
+  const walletButton = WALLET_APP ? (
+    <Pressable
+      onPress={handleWallet}
+      disabled={busy}
+      style={({ pressed }) => [
+        styles.wallet,
+        SEEKER ? { backgroundColor: colors.accent, borderColor: colors.accent } : { borderColor: colors.accent },
+        pressed && { opacity: 0.8, transform: [{ scale: 0.98 }] },
+        busy && !walletBusy && { opacity: 0.5 },
+      ]}
+      accessibilityRole="button"
+      accessibilityLabel={SEEKER ? 'Continue with Seeker wallet' : 'Continue with a Solana wallet'}
+    >
+      {walletBusy ? (
+        <ActivityIndicator color={SEEKER ? '#fff' : colors.accent} size="small" />
+      ) : (
+        <>
+          <FontAwesome5 name="wallet" size={17} color={SEEKER ? '#fff' : colors.accent} />
+          <Text style={[styles.walletText, { color: SEEKER ? '#fff' : colors.accent }]}>
+            {SEEKER ? 'Continue with Seeker wallet' : 'Continue with a Solana wallet'}
+          </Text>
+        </>
+      )}
+    </Pressable>
+  ) : null;
   const rise = (from) => ({
     opacity: enter,
     transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [from, 0] }) }],
@@ -162,7 +207,9 @@ const SignIn = ({ onSkip }) => {
             </View>
           ) : (
             <>
+              {SEEKER && walletButton}
               <GoogleSignInButton />
+              {!SEEKER && walletButton}
               <Pressable
                 onPress={handleSkip}
                 disabled={busy}
@@ -212,6 +259,8 @@ const styles = StyleSheet.create({
   dots: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: space.md },
   dot: { width: 6, height: 6, borderRadius: 3 },
   actions: { paddingHorizontal: space.lg, gap: space.md },
+  wallet: { height: 52, borderRadius: 26, borderWidth: 1.5, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
+  walletText: { fontSize: 16, fontWeight: '800' },
   guest: { height: 52, borderRadius: 26, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   guestText: { fontSize: 16, fontWeight: '700' },
   signingIn: { height: 116, alignItems: 'center', justifyContent: 'center', gap: 10 },

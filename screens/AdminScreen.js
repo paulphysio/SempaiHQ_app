@@ -12,7 +12,9 @@ import { toast } from '../components/Toast';
 import { gelAlert } from '../components/gel/GelAlert';
 import { GelModal } from '../components/gel/GelKit';
 import AdminTeam from '../components/admin/AdminTeam';
+import AdminPulse from '../components/admin/AdminPulse';
 const TABS = [
+  { key: 'pulse', label: 'Pulse', icon: 'heartbeat' },
   { key: 'overview', label: 'Overview', icon: 'chart-line' },
   { key: 'applications', label: 'Applications', icon: 'user-plus' },
   { key: 'users', label: 'Users', icon: 'users' },
@@ -31,7 +33,7 @@ const AdminScreen = () => {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState('overview');
+  const [activeTab, setActiveTab] = useState('pulse');
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminChecked, setAdminChecked] = useState(false);
 
@@ -788,6 +790,8 @@ const AdminScreen = () => {
           </View>
         ) : (
           <View style={st.section}>
+            {activeTab === 'pulse' && <AdminPulse />}
+
             {activeTab === 'overview' && (
               <>
                 <Text style={st.sectionTitle}>Platform Stats</Text>

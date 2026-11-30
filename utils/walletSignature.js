@@ -86,6 +86,17 @@ export function createSignedPayload(action, params = {}, privateKey) {
   };
 }
 
+/** Same as createSignedPayload, but signed by an async signer (a wallet app) instead of a key. */
+export async function createSignedPayloadWith(action, params = {}, signer) {
+  const timestamp = Date.now();
+  const idempotencyKey = `${action}-${timestamp}-${Math.random().toString(36).substring(2, 15)}`;
+  const message = action === 'withdraw'
+    ? `withdraw:${params.amount || 0}:${timestamp}:${idempotencyKey}`
+    : action === 'airdrop' ? `airdrop:${timestamp}` : `${action}:${timestamp}:${idempotencyKey}`;
+  const signature = await signer(new TextEncoder().encode(message));
+  return { ...params, signature, timestamp, idempotencyKey };
+}
+
 /**
  * Call an edge function with wallet signature authentication
  * @param {string} functionUrl - The edge function URL
@@ -95,7 +106,10 @@ export function createSignedPayload(action, params = {}, privateKey) {
  * @returns {Promise<Response>} - The fetch response
  */
 export async function callSignedEdgeFunction(functionUrl, action, params, privateKey) {
-  const payload = createSignedPayload(action, params, privateKey);
+  // privateKey may also be a signer function (wallet app on Seeker): async (bytes) => base58 signature.
+  const payload = typeof privateKey === 'function'
+    ? await createSignedPayloadWith(action, params, privateKey)
+    : createSignedPayload(action, params, privateKey);
 
   const response = await fetch(functionUrl, {
     method: 'POST',

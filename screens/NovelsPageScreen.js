@@ -271,7 +271,7 @@ const NovelsPageScreen = () => {
       });
 
       // Get private key from wallet context for signing
-      const privateKey = secretKey;
+      const privateKey = secretKey || walletContext?.messageSigner; // key on this phone, or the wallet app signs
       if (!privateKey) {
         throw new Error('Wallet private key not available. Please reconnect your wallet.');
       }

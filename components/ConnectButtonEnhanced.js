@@ -23,6 +23,10 @@ import {
   walletFromRecoveryWords, signWalletProof, addressOf, MIN_PASSWORD_LENGTH,
 } from '../services/walletVault';
 import { readerAction } from '../services/readerActions';
+import {
+  isMwaAvailable, loadMwaWallet, forgetMwaWallet, connectMobileWallet,
+  signMessageWithMobileWallet, signTransactionWithMobileWallet,
+} from '../services/mobileWallet';
 
 import { gelAlert } from './gel/GelAlert';
 import { GelModal, GelButton, GelInput, GelOption } from './gel/GelKit';
@@ -36,8 +40,10 @@ export const EmbeddedWalletContext = createContext();
 const connection = new solanaWeb3.Connection(RPC_URL, 'confirmed');
 
 const WALLET_TYPES = {
-  EMBEDDED: 'embedded'
+  EMBEDDED: 'embedded',
+  MWA: 'mwa', // Seeker's Seed Vault / Phantom / Solflare via Mobile Wallet Adapter — the key stays in that app
 };
+export { WALLET_TYPES };
 
 /**
  * The signed-in person's own `users` row. Looked up by account id (which
@@ -221,6 +227,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
       await secureStoreWrapper.deleteItemAsync('walletSecretV2');
       await secureStoreWrapper.deleteItemAsync('useBiometrics');
       try { await AsyncStorage.removeItem('walletAddress'); } catch (_) {}
+      await forgetMwaWallet();
       setWallet(null);
       setSecretKey(null);
       setTransactionPassword(null);
@@ -255,6 +262,23 @@ export const EmbeddedWalletProvider = ({ children }) => {
 
         const walletDataStr = await secureStoreWrapper.getItemAsync('walletData', storedUseBiometrics);
         if (!walletDataStr) {
+          const mwa = await loadMwaWallet();
+          if (mwa?.address) {
+            if (user && !user.isGuest) {
+              const { data: me } = await findMyUserRow(user.id, user.email);
+              if (me?.wallet_address && me.wallet_address !== mwa.address) {
+                console.log('[restoreWallet] Account uses a different wallet now, forgetting the wallet app link');
+                await forgetMwaWallet();
+                return;
+              }
+            }
+            setWallet({ publicKey: new solanaWeb3.PublicKey(mwa.address) });
+            setSecretKey(null);
+            setIsWalletConnected(true);
+            setWalletType(WALLET_TYPES.MWA);
+            console.log('[restoreWallet] Wallet app restored:', mwa.address);
+            return;
+          }
           console.log('[restoreWallet] No embedded wallet data in storage');
           return;
         }
@@ -485,7 +509,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
       }
 
       const userMetadata = actualUser.user_metadata || {};
-      const name  = userMetadata.full_name || actualUser.email.split('@')[0];
+      const name  = userMetadata.full_name || (actualUser.email ? actualUser.email.split('@')[0] : 'Reader');
       const email = actualUser.email;
 
       // Preserve an uploaded profile picture and profile-completed flag —
@@ -697,9 +721,53 @@ export const EmbeddedWalletProvider = ({ children }) => {
 
   // ─── Sign & send ─────────────────────────────────────────────────────────────
 
+  // ─── Wallet app (Mobile Wallet Adapter) ──────────────────────────────────────
+  // The wallet app signs; we send and confirm on our own RPC so callers get the
+  // same result (a confirmed signature) as with the embedded wallet.
+  const sendWithWalletApp = useCallback(async (transaction) => {
+    if (!wallet?.publicKey) throw new Error('No wallet connected');
+    if (!transaction) throw new Error('No transaction provided');
+    const address = wallet.publicKey.toString();
+    let blockhash, lastValidBlockHeight;
+    if (!(transaction instanceof solanaWeb3.VersionedTransaction)) {
+      ({ blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash('confirmed'));
+      transaction.recentBlockhash = blockhash;
+      if (!transaction.feePayer) transaction.feePayer = wallet.publicKey;
+    }
+    const signed = await signTransactionWithMobileWallet(transaction, address);
+    const signature = await connection.sendRawTransaction(signed.serialize(), { skipPreflight: false, maxRetries: 3 });
+    const confirmation = await Promise.race([
+      blockhash
+        ? connection.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, 'confirmed')
+        : connection.confirmTransaction(signature, 'confirmed'),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('Transaction confirmation timed out')), 90000)),
+    ]);
+    if (confirmation.value.err) throw new Error(`Transaction failed: ${JSON.stringify(confirmation.value.err)}`);
+    return signature;
+  }, [wallet]);
+
+  /** Signs a text message with whichever wallet is active (used for signed server requests). */
+  const messageSigner = useMemo(() => {
+    if (walletType !== WALLET_TYPES.MWA || !wallet?.publicKey) return null;
+    const address = wallet.publicKey.toString();
+    return async (bytes) => bs58.encode(await signMessageWithMobileWallet(bytes, address));
+  }, [walletType, wallet]);
+
+  /** Use a wallet app (Seeker Seed Vault, Phantom…) as this account's wallet. */
+  const connectWalletApp = useCallback(async () => {
+    const { address } = await connectMobileWallet();
+    setWallet({ publicKey: new solanaWeb3.PublicKey(address) });
+    setSecretKey(null);
+    setIsWalletConnected(true);
+    setWalletType(WALLET_TYPES.MWA);
+    try { await AsyncStorage.setItem('walletAddress', address); } catch (_) {}
+    return address;
+  }, []);
+
   const signAndSendTransaction = useCallback(async (transaction, inputPassword) => {
     try {
       console.log('[signAndSendTransaction] Starting. Wallet type:', walletType);
+      if (walletType === WALLET_TYPES.MWA) return await sendWithWalletApp(transaction);
 
       console.log('[signAndSendTransaction] Using embedded wallet');
       const biometricsEnabled = (await AsyncStorage.getItem('useBiometrics')) === 'true';
@@ -782,7 +850,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
       }
 
     } catch (err) {
-      console.error('[signAndSendTransaction] Error:', err.message);
+      console.error('[signAndSendTransaction] Error:', err.message); if (walletType === WALLET_TYPES.MWA && !/insufficient/i.test(err.message)) throw err; // the wallet's own words (e.g. Cancelled in your wallet)
       let errorMessage = 'Transaction failed';
       if (err.message.includes('insufficient funds'))          errorMessage = 'Insufficient SOL balance for this transaction';
       else if (err.message.includes('Invalid transaction password')) errorMessage = 'Invalid password. Please check your credentials.';
@@ -791,13 +859,19 @@ export const EmbeddedWalletProvider = ({ children }) => {
       else if (err.message.includes('timeout'))               errorMessage = 'Transaction timed out. Please try again.';
       throw new Error(errorMessage);
     }
-  }, [walletType, wallet, verifyPassword]);
+  }, [walletType, wallet, verifyPassword, sendWithWalletApp]);
 
   // ─── Sign only (without sending) ──────────────────────────────────────────────
 
   const signTransactionOnly = useCallback(async (transaction, inputPassword) => {
     try {
       console.log('[signTransactionOnly] Starting. Wallet type:', walletType);
+      if (walletType === WALLET_TYPES.MWA) {
+        if (!wallet?.publicKey) throw new Error('No wallet connected');
+        if (!transaction.feePayer && !(transaction instanceof solanaWeb3.VersionedTransaction)) transaction.feePayer = wallet.publicKey;
+        const signed = await signTransactionWithMobileWallet(transaction, wallet.publicKey.toString());
+        return Buffer.from(signed.serialize()).toString('base64');
+      }
 
       const biometricsEnabled = (await AsyncStorage.getItem('useBiometrics')) === 'true';
 
@@ -854,7 +928,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
       }
 
     } catch (err) {
-      console.error('[signTransactionOnly] Error:', err.message);
+      console.error('[signTransactionOnly] Error:', err.message); if (walletType === WALLET_TYPES.MWA && !/insufficient/i.test(err.message)) throw err; // the wallet's own words (e.g. Cancelled in your wallet)
       let errorMessage = 'Transaction signing failed';
       if (err.message.includes('Invalid transaction password')) errorMessage = 'Invalid password. Please check your credentials.';
       else if (err.message.includes('Private key does not match'))   errorMessage = 'Wallet security error. Please reconnect your wallet.';
@@ -867,6 +941,10 @@ export const EmbeddedWalletProvider = ({ children }) => {
   // Same password / biometric gate as signing a transaction. Returns the 64-byte signature (base58).
   const signMessageOnly = useCallback(async (message, inputPassword) => {
     const bytes = message instanceof Uint8Array ? message : new Uint8Array(message || []);
+    if (walletType === WALLET_TYPES.MWA) {
+      if (!wallet?.publicKey) throw new Error('No wallet connected');
+      return bs58.encode(await signMessageWithMobileWallet(bytes, wallet.publicKey.toString()));
+    }
     const biometricsEnabled = (await AsyncStorage.getItem('useBiometrics')) === 'true';
     if (!biometricsEnabled && !inputPassword) {
       setPendingTransaction(bytes);
@@ -884,7 +962,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
     const keypair = solanaWeb3.Keypair.fromSecretKey(bs58.decode(await privateKeyFromWalletData(JSON.parse(walletDataStr))));
     if (wallet.publicKey.toString() !== keypair.publicKey.toString()) throw new Error('Wallet security error. Please reconnect your wallet.');
     return bs58.encode(nacl.sign.detached(bytes, keypair.secretKey));
-  }, [wallet, verifyPassword]);
+  }, [walletType, wallet, verifyPassword]);
 
   // ─── Provider ────────────────────────────────────────────────────────────────
 
@@ -910,6 +988,9 @@ export const EmbeddedWalletProvider = ({ children }) => {
         signAndSendTransaction,
         signTransactionOnly,
         signMessageOnly,
+        messageSigner,
+        connectWalletApp,
+        walletAppAvailable: isMwaAvailable(),
         isLoading,
         error,
         useBiometrics,
@@ -1116,6 +1197,7 @@ const ConnectButton = ({ compact = false, label }) => {
 
   const getWalletLabel = () => {
     if (walletType === WALLET_TYPES.EMBEDDED) return 'Embedded';
+    if (walletType === WALLET_TYPES.MWA) return 'Wallet app';
     return null;
   };
 
@@ -1260,6 +1342,7 @@ const WalletConnectionModal = ({ isVisible, onClose }) => {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [privateKeyInput, setPrivateKeyInput] = useState('');
   const [hasExistingWallet, setHasExistingWallet] = useState(false);
+  const [walletIsApp, setWalletIsApp] = useState(false); // the account's wallet lives in a wallet app, not here
   const [loading, setLoading]             = useState(false);
   const [fadeAnim]  = useState(new Animated.Value(0));
   const [slideAnim] = useState(new Animated.Value(50));
@@ -1286,6 +1369,11 @@ const WalletConnectionModal = ({ isVisible, onClose }) => {
           const hasWallet = !!userData?.wallet_address;
           setHasExistingWallet(hasWallet);
 
+          if (hasWallet && walletContext?.walletAppAvailable) {
+            // No backup stored with us → it's a wallet-app wallet (Seeker / Phantom): reconnect, don't ask for a password.
+            const { data: rows, error: keyErr } = await supabase.rpc('get_my_wallet_key', {});
+            if (!keyErr && Array.isArray(rows) && rows.length === 0) { setWalletIsApp(true); return; }
+          }
           if (hasWallet) {
             try {
               const storedWalletData = await AsyncStorage.getItem('walletAddress');
@@ -1499,6 +1587,23 @@ const WalletConnectionModal = ({ isVisible, onClose }) => {
       subtitle="Create a new one, or bring back the one you already have."
     >
       <View style={{ marginTop: 8 }}>
+        {walletContext?.walletAppAvailable && (!hasExistingWallet || walletIsApp) && (
+          <GelOption
+            icon="mobile-alt"
+            title={walletIsApp ? 'Reconnect my wallet app' : 'Use my wallet app'}
+            description="Seeker's Seed Vault, Phantom or Solflare. Your key stays in that app — it asks you to approve each payment."
+            onPress={async () => {
+              if (!(await confirmWalletChange())) return;
+              try {
+                await walletContext.connectWalletApp();
+                toast.success('Wallet connected');
+                onClose();
+              } catch (e) {
+                toast.error(e?.message || 'Could not connect your wallet');
+              }
+            }}
+          />
+        )}
         <GelOption
           icon="plus"
           title="Create a new wallet"
