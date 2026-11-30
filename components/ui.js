@@ -53,7 +53,7 @@ const makeBtn = ({ colors, type }) => StyleSheet.create({
     minWidth: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: colors.sakura,
+    backgroundColor: colors.primary,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 3,
@@ -294,7 +294,7 @@ export const Screen = ({ children, style }) => {
     <View style={[{ flex: 1, backgroundColor: colors.bg }, style]}>
       {/* ambient glows */}
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <LinearGradient colors={[colors.electric + '30', 'transparent']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 280 }} />
+        <LinearGradient colors={[colors.primary + '24', 'transparent']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 280 }} />
         <LinearGradient colors={['transparent', colors.primary + '1F']} style={{ position: 'absolute', bottom: 0, left: 0, right: 0, height: 240 }} />
       </View>
       {children}
@@ -503,7 +503,7 @@ export const EmptyState = ({ icon = 'book-open', title, subtitle, action, onActi
   const { colors, gradients, type } = t;
   return (
     <Animated.View entering={FadeIn.duration(350)} style={[{ alignItems: 'center', padding: space.xxl }, style]}>
-      <LinearGradient colors={[colors.primary + '40', colors.electric + '40']} style={{ width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center', marginBottom: space.lg }}>
+      <LinearGradient colors={[colors.primaryHi + '55', colors.primary + '40']} style={{ width: 88, height: 88, borderRadius: 44, alignItems: 'center', justifyContent: 'center', marginBottom: space.lg }}>
         <Icon name={icon} size={32} color="#fff" solid />
       </LinearGradient>
       <Text style={{ ...type.h1, textAlign: 'center' }}>{title}</Text>

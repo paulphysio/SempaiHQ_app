@@ -1,25 +1,55 @@
 import { StyleSheet, Platform } from 'react-native';
 import { space, radius, layout } from '../theme/theme';
 
-export const getStyles = ({ colors, type }) => StyleSheet.create({
+// Light or dark from the theme's own background (#rrggbb)
+const isDarkBg = (hex) => {
+  const h = String(hex || '').replace('#', '');
+  if (h.length < 6) return true;
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+};
+
+export const getStyles = ({ colors, type }) => { const dark = isDarkBg(colors.bg); const glass = dark ? 'rgba(21,22,31,0.92)' : 'rgba(255,255,255,0.94)'; return StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.bg, ...(Platform.OS === 'web' ? StyleSheet.absoluteFillObject : null) }, // web: pin to the screen so the reader scrolls
   center: { flexGrow: 1, alignItems: 'center', justifyContent: 'center', padding: space.xl },
 
   /* reader chrome */
   topBar: {
     position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
+    top: 8,
+    left: 10,
+    right: 10,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: space.lg,
-    paddingVertical: space.sm,
-    backgroundColor: 'rgba(10,10,20,0.94)',
-    borderBottomWidth: 1,
-    borderBottomColor: colors.line,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: glass,
+    borderWidth: 1,
+    borderColor: colors.lineStrong,
+    shadowColor: colors.primary,
+    shadowOpacity: 0.25,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
   },
-  progressTrack: { position: 'absolute', top: 57, left: 0, right: 0, height: 3, backgroundColor: 'rgba(255,255,255,0.06)' },
+  progressTrack: { position: 'absolute', top: 66, left: 28, right: 28, height: 3, borderRadius: 2, overflow: 'hidden', backgroundColor: dark ? 'rgba(255,255,255,0.08)' : 'rgba(30,41,59,0.10)' },
+  fsBar: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingLeft: 4,
+    paddingRight: 14,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: glass,
+    borderWidth: 1,
+    borderColor: colors.lineStrong,
+  },
+  fsCount: { flexDirection: 'row', alignItems: 'baseline' },
   barTitle: { ...type.h3 },
   miniStat: {
     flexDirection: 'row',
@@ -32,7 +62,7 @@ export const getStyles = ({ colors, type }) => StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.line,
   },
-  miniStatText: { ...type.caption, color: '#fff', fontWeight: '700' },
+  miniStatText: { ...type.caption, color: colors.text, fontWeight: '700' },
   bottomBar: {
     position: 'absolute',
     bottom: space.lg,
@@ -43,10 +73,10 @@ export const getStyles = ({ colors, type }) => StyleSheet.create({
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
     borderRadius: radius.pill,
-    backgroundColor: 'rgba(18,18,31,0.94)',
+    backgroundColor: glass,
     borderWidth: 1,
     borderColor: colors.lineStrong,
-    shadowColor: '#000',
+    shadowColor: colors.primary,
     shadowOpacity: 0.5,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
@@ -81,7 +111,7 @@ export const getStyles = ({ colors, type }) => StyleSheet.create({
   earnDoneText: { ...type.bodyStrong, color: colors.mint },
 
   /* end card */
-  endCard: { padding: space.xl, alignItems: 'stretch', backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.line },
+  endCard: { padding: space.xl, margin: space.lg, alignItems: 'stretch', backgroundColor: colors.surface, borderRadius: 28, borderWidth: 1, borderColor: colors.lineStrong },
   endKicker: { ...type.label, color: colors.primaryHi, textAlign: 'center' },
   endTitle: { ...type.h1, textAlign: 'center', marginTop: 4 },
 
@@ -92,7 +122,8 @@ export const getStyles = ({ colors, type }) => StyleSheet.create({
     justifyContent: 'space-around',
     paddingVertical: space.md,
     borderRadius: radius.md,
-    backgroundColor: 'rgba(18,18,31,0.85)',
+    borderRadius: 22,
+    backgroundColor: glass,
     borderWidth: 1,
     borderColor: colors.line,
   },
@@ -134,12 +165,12 @@ export const getStyles = ({ colors, type }) => StyleSheet.create({
     position: 'absolute',
     top: 0,
     right: 0,
-    backgroundColor: colors.gold,
+    backgroundColor: 'rgba(255,255,255,0.92)',
     paddingHorizontal: 10,
     paddingVertical: 3,
     borderBottomLeftRadius: radius.md,
   },
-  ribbonText: { color: '#3b2600', fontSize: 9, fontWeight: '800', letterSpacing: 0.8 },
+  ribbonText: { color: colors.primary, fontSize: 9, fontWeight: '900', letterSpacing: 0.8 },
 
   planPayBtn: {
     flexDirection: 'row',
@@ -162,4 +193,4 @@ export const getStyles = ({ colors, type }) => StyleSheet.create({
   txRow: { flexDirection: 'row', justifyContent: 'space-between', padding: space.md },
   txValue: { ...type.bodyStrong },
   modalNote: { ...type.caption, textAlign: 'center', marginTop: space.md },
-});
+}); };

@@ -11,7 +11,11 @@ import {
   Image,
   Dimensions,
   StyleSheet,
+  Platform,
 } from 'react-native';
+import * as NavigationBar from 'expo-navigation-bar';
+import GelOrb from '../components/nav/GelOrb';
+import { GelGlass, GelButton } from '../components/gel/GelKit';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { supabase, SUPABASE_URL } from '../services/supabaseClient';
@@ -61,6 +65,26 @@ import { useChapterReadPoints } from '../services/readingPoints';
 import ScreenSkeleton from '../components/ScreenSkeleton';
 
 const { width: SCREEN_W } = Dimensions.get('window');
+
+/* ───────────── Gel look (same bubbly buttons/panels as the rest of the app) ───────────── */
+const GBtn = ({ label, icon, onPress, loading, disabled, size, full = true, style, accessibilityLabel }) => (
+  <GelButton label={label} icon={icon} onPress={onPress} loading={loading} disabled={disabled} small={size === 'sm'}
+    accessibilityLabel={accessibilityLabel} style={[full === false && { alignSelf: 'flex-start' }, style]} />
+);
+const GGhost = ({ label, icon, onPress, disabled, style }) => (
+  <GelButton label={label} icon={icon} onPress={onPress} disabled={disabled} variant="secondary" style={style} />
+);
+const Orb = ({ icon, label, onPress, size = 40, tone, style, disabled }) => (
+  <GelOrb icon={icon} label={label} onPress={onPress} size={size} lit={tone === 'primary'} breathe={false} style={style} disabled={disabled} />
+);
+const Glass = ({ style, children }) => {
+  const { padding, ...outer } = StyleSheet.flatten(style) || {};
+  return (
+    <GelGlass radius={24} glow={false} style={outer} innerStyle={{ padding: padding != null ? padding : space.lg }}>
+      {children}
+    </GelGlass>
+  );
+};
 
 /* ───────────── Reader page: full-width, auto aspect ratio, tap toggles controls ───────────── */
 const ReaderPage = React.memo(({ uri, onPress }) => {
@@ -144,52 +168,46 @@ const PlanCard = ({ icon, title, desc, usd, days, best, solLabel, busy, onSol, o
   const mangaTheme = useMangaTheme();
   const { colors, gradients } = mangaTheme;
   const styles = useMemo(() => getChapterStyles(mangaTheme), [mangaTheme]);
-  return (
-  <View style={{ marginBottom: space.md }}>
-    <LinearGradient
-      colors={best ? gradients.sakura : gradients.electric}
-      start={{ x: 0, y: 0 }}
-      end={{ x: 1, y: 1 }}
-      style={[styles.bundle, glow(best ? '#ff5c8a' : '#4cc9f0', 0.3)]}
-    >
-      <View style={styles.bundleIcon}>
-        <Icon name={icon} size={18} color="#fff" solid />
+  const ink = best ? '#fff' : colors.text;
+  const sub = best ? 'rgba(255,255,255,0.88)' : colors.textDim;
+  const body = (
+    <>
+      <View style={[styles.bundleIcon, !best && { backgroundColor: colors.primary + '22' }]}>
+        <Icon name={icon} size={18} color={best ? '#fff' : colors.primary} solid />
       </View>
       <View style={{ flex: 1 }}>
-        <Text style={styles.bundleTitle}>{title}</Text>
-        <Text style={styles.bundleDesc}>{desc}</Text>
+        <Text style={[styles.bundleTitle, { color: ink }]}>{title}</Text>
+        <Text style={[styles.bundleDesc, { color: sub }]}>{desc}</Text>
       </View>
       <View style={{ alignItems: 'flex-end' }}>
-        <Text style={styles.bundleUsd}>${usd.toFixed(2)}</Text>
-        <Text style={styles.bundleSmp}>{days} days</Text>
+        <Text style={[styles.bundleUsd, { color: ink }]}>${usd.toFixed(2)}</Text>
+        <Text style={[styles.bundleSmp, { color: sub }]}>{days} days</Text>
       </View>
       {best ? (
         <View style={styles.ribbon}>
           <Text style={styles.ribbonText}>BEST VALUE</Text>
         </View>
       ) : null}
-    </LinearGradient>
-    <View style={{ flexDirection: 'row', gap: space.sm, marginTop: -space.sm, paddingHorizontal: 4 }}>
-      <Tap
-        onPress={onSol}
-        disabled={!!busy}
-        style={[styles.planPayBtn, { flex: 1, opacity: busy ? 0.5 : 1 }]}
-        accessibilityLabel={`Subscribe with SOL`}
-      >
-        {busy === 'SOL' ? <ActivityIndicator size="small" color="#fff" /> : <Icon name="sun" size={13} color="#fff" solid />}
-        <Text style={styles.planPayText}>SOL {solLabel}</Text>
-      </Tap>
-      <Tap
-        onPress={onUsdc}
-        disabled={!!busy}
-        style={[styles.planPayBtn, { flex: 1, backgroundColor: colors.info + '33', borderColor: colors.info + '66', opacity: busy ? 0.5 : 1 }]}
-        accessibilityLabel={`Subscribe with USDC`}
-      >
-        {busy === 'USDC' ? <ActivityIndicator size="small" color="#fff" /> : <Icon name="dollar-sign" size={13} color={colors.info} solid />}
-        <Text style={[styles.planPayText, { color: colors.info }]}>USDC ${usd.toFixed(2)}</Text>
-      </Tap>
+    </>
+  );
+  return (
+    <View style={{ marginBottom: space.lg }}>
+      {best ? (
+        <LinearGradient colors={gradients.primary} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.bundle, glow(colors.primary, 0.35)]}>
+          {body}
+        </LinearGradient>
+      ) : (
+        <GelGlass radius={radius.lg} glow={false}>
+          <View style={[styles.bundle, { borderWidth: 1.5, borderColor: colors.primary + '55' }]}>{body}</View>
+        </GelGlass>
+      )}
+      <View style={{ flexDirection: 'row', gap: space.sm, marginTop: space.sm }}>
+        <GelButton small style={{ flex: 1 }} icon="sun" label={`SOL ${solLabel}`} loading={busy === 'SOL'} disabled={!!busy && busy !== 'SOL'}
+          onPress={onSol} accessibilityLabel="Subscribe with SOL" />
+        <GelButton small style={{ flex: 1 }} variant="secondary" icon="dollar-sign" label={`USDC $${usd.toFixed(2)}`} loading={busy === 'USDC'}
+          disabled={!!busy && busy !== 'USDC'} onPress={onUsdc} accessibilityLabel="Subscribe with USDC" />
+      </View>
     </View>
-  </View>
   );
 };
 
@@ -1348,6 +1366,32 @@ const MangaChapterScreen = () => {
 
   /* ───────────── reader UI state (hooks stay above every early return) ───────────── */
   const [chromeVisible, setChromeVisible] = useState(true);
+  // Full screen: only the pages — no status bar, no Android buttons, no reader bars (tap a page for the exit button).
+  const [fullscreen, setFullscreen] = useState(false);
+  useEffect(() => {
+    if (Platform.OS === 'android') {
+      NavigationBar.setVisibilityAsync(fullscreen ? 'hidden' : 'visible').catch(() => {});
+      if (fullscreen) NavigationBar.setBehaviorAsync('overlay-swipe').catch(() => {});
+    }
+    if (Platform.OS === 'web' && typeof document !== 'undefined') {
+      try {
+        if (fullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+        if (!fullscreen && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      } catch {}
+    }
+    if (fullscreen) setChromeVisible(false);
+  }, [fullscreen]);
+  useEffect(() => () => {
+    if (Platform.OS === 'android') NavigationBar.setVisibilityAsync('visible').catch(() => {});
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+  }, []);
+  // Leaving the browser's full screen (Esc) leaves ours too
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return undefined;
+    const onChange = () => { if (!document.fullscreenElement) setFullscreen(false); };
+    document.addEventListener('fullscreenchange', onChange);
+    return () => document.removeEventListener('fullscreenchange', onChange);
+  }, []);
   const [currentPage, setCurrentPage] = useState(1);
   const [paying, setPaying] = useState(false);
   const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 55 }).current;
@@ -1479,7 +1523,7 @@ const MangaChapterScreen = () => {
               onAction={() => navigation.navigate('WalletImport')}
             />
             <View style={{ width: 220 }}>
-              <GhostButton label="Back to Home" icon="home" onPress={() => navigation.navigate('Home')} />
+              <GGhost label="Back to Home" icon="home" onPress={() => navigation.navigate('Home')} />
             </View>
           </View>
         </Screen>
@@ -1498,7 +1542,7 @@ const MangaChapterScreen = () => {
         <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={themeColors.bg} />
         <Screen>
           <ScrollView contentContainerStyle={styles.center} keyboardShouldPersistTaps="handled">
-            <Panel style={{ width: '100%', maxWidth: 420 }}>
+            <Glass style={{ width: '100%', maxWidth: 420 }}>
               <Text style={{ ...type.h1, color: colors.danger, textAlign: 'center', marginBottom: space.lg }}>
                 {error || 'Missing parameters'}
               </Text>
@@ -1508,10 +1552,10 @@ const MangaChapterScreen = () => {
               <Field label="Chapter ID">
                 <Input value={inputChapterId} onChangeText={setInputChapterId} placeholder="UUID" autoCapitalize="none" accessibilityLabel="Chapter ID input" />
               </Field>
-              <GradientButton label="Fetch Chapter" icon="download" onPress={handleManualFetch} />
+              <GBtn label="Fetch Chapter" icon="download" onPress={handleManualFetch} />
               <View style={{ height: space.sm }} />
-              <GhostButton label="Back to Home" icon="home" onPress={() => navigation.navigate('Home')} />
-            </Panel>
+              <GGhost label="Back to Home" icon="home" onPress={() => navigation.navigate('Home')} />
+            </Glass>
           </ScrollView>
         </Screen>
       </SafeAreaView>
@@ -1535,7 +1579,7 @@ const MangaChapterScreen = () => {
               }}
             />
             <View style={{ width: 220 }}>
-              <GhostButton label="Back to Home" icon="home" onPress={() => navigation.navigate('Home')} />
+              <GGhost label="Back to Home" icon="home" onPress={() => navigation.navigate('Home')} />
             </View>
           </View>
         </Screen>
@@ -1572,7 +1616,7 @@ const MangaChapterScreen = () => {
       </View>
       <View style={styles.balanceDivider} />
       <View style={styles.balanceItem}>
-        <Icon name="gem" size={12} color={colors.electric} solid />
+        <Icon name="gem" size={12} color={colors.primary} solid />
         <Text style={styles.balanceText}>{formatNumber(amethystBalance)}</Text>
         <Text style={styles.balanceLabel}>AMETHYST</Text>
       </View>
@@ -1591,17 +1635,17 @@ const MangaChapterScreen = () => {
       {manga?.cover_image ? (
         <Image source={{ uri: manga.cover_image }} style={styles.paywallBackdrop} blurRadius={40} />
       ) : null}
-      <LinearGradient colors={['rgba(10,10,20,0.55)', colors.bg]} style={StyleSheet.absoluteFill} />
+      <LinearGradient colors={[colors.bg + '8C', colors.bg]} style={StyleSheet.absoluteFill} />
       <ScrollView contentContainerStyle={styles.paywallScroll} showsVerticalScrollIndicator={false}>
         <View style={styles.paywallTop}>
-          <IconButton icon="chevron-left" label="Go back" onPress={goBackToSeries} size={38} />
+          <Orb icon="chevron-left" label="Go back" onPress={goBackToSeries} size={38} />
           <Text numberOfLines={1} style={styles.paywallManga}>{manga.title}</Text>
           <View style={{ width: 38 }} />
         </View>
 
         <Animated.View entering={FadeInDown.duration(400)} style={{ alignItems: 'center', marginTop: space.lg }}>
-          <LinearGradient colors={gradients.gold} style={[styles.lockBadge, glow(colors.gold, 0.5)]}>
-            <Icon name="lock" size={26} color="#3b2600" solid />
+          <LinearGradient colors={gradients.primary} style={[styles.lockBadge, glow(colors.primary, 0.5)]}>
+            <Icon name="lock" size={26} color="#fff" solid />
           </LinearGradient>
           <Text style={styles.paywallTitle}>{chapterTitle}</Text>
           <Text style={{ ...type.body, textAlign: 'center', marginTop: 4 }}>
@@ -1648,8 +1692,8 @@ const MangaChapterScreen = () => {
 
   /* ───────────── reader ───────────── */
   const readerHeader = (
-    <View style={{ paddingTop: 64 }}>
-      {isPremium ? (
+    <View style={{ paddingTop: fullscreen ? 0 : 76 }}>
+      {isPremium && !fullscreen ? (
         <View style={styles.earnWrap}>
           {hasReadChapter ? (
             <View style={styles.earnDone}>
@@ -1657,7 +1701,7 @@ const MangaChapterScreen = () => {
               <Text style={styles.earnDoneText}>You've earned points from this chapter</Text>
             </View>
           ) : (
-            <Panel accent={colors.primary} style={{ padding: space.md }}>
+            <Glass accent={colors.primary} style={{ padding: space.md }}>
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <View style={styles.earnIcon}>
                   <Icon name="gem" size={16} color="#fff" solid />
@@ -1666,9 +1710,9 @@ const MangaChapterScreen = () => {
                   <Text style={type.bodyStrong}>Read to earn</Text>
                   <Text style={type.caption}>Spend 1,000 SMP, get points + support the artist.</Text>
                 </View>
-                <GradientButton full={false} size="sm" label="Earn" icon="bolt" onPress={handleReadWithSMP} />
+                <GBtn full={false} size="sm" label="Earn" icon="bolt" onPress={handleReadWithSMP} />
               </View>
-            </Panel>
+            </Glass>
           )}
         </View>
       ) : null}
@@ -1715,22 +1759,22 @@ const MangaChapterScreen = () => {
         <Text style={styles.endKicker}>END OF CHAPTER</Text>
         <Text style={styles.endTitle}>{chapterTitle}</Text>
         {nextChapterId ? (
-          <GradientButton size="lg" label="Next Chapter" icon="chevron-right" onPress={() => goChapter(nextChapterId)} style={{ marginTop: space.lg }} />
+          <GBtn size="lg" label="Next Chapter" icon="chevron-right" onPress={() => goChapter(nextChapterId)} style={{ marginTop: space.lg }} />
         ) : (
           <Text style={{ ...type.body, marginTop: 6 }}>You're all caught up. 🎉</Text>
         )}
         <View style={{ flexDirection: 'row', marginTop: space.md, gap: space.sm }}>
           <View style={{ flex: 1 }}>
-            <GhostButton label="Previous" icon="chevron-left" disabled={!prevChapter} onPress={() => prevChapter && goChapter(prevChapter)} />
+            <GGhost label="Previous" icon="chevron-left" disabled={!prevChapter} onPress={() => prevChapter && goChapter(prevChapter)} />
           </View>
           <View style={{ flex: 1 }}>
-            <GhostButton label="Series" icon="book-open" onPress={() => navigation.navigate('MangaDetail', { id: mangaId })} />
+            <GGhost label="Series" icon="book-open" onPress={() => navigation.navigate('MangaDetail', { id: mangaId })} />
           </View>
         </View>
       </View>
       )}
       {subscription && mangaOwner?.wallet_address && mangaOwner.wallet_address !== activeWalletAddress ? (
-        <Panel accent={colors.primary} style={{ marginHorizontal: space.lg, marginBottom: space.md, padding: space.md }}>
+        <Glass accent={colors.primary} style={{ marginHorizontal: space.lg, marginBottom: space.md, padding: space.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View style={[styles.earnIcon, { backgroundColor: colors.primary }]}>
               <Icon name="comments" size={16} color="#fff" solid />
@@ -1741,7 +1785,7 @@ const MangaChapterScreen = () => {
                 Chat with {mangaOwner?.name || 'the artist'} — they can reply right here.
               </Text>
             </View>
-            <GradientButton
+            <GBtn
               full={false}
               size="sm"
               label="Message"
@@ -1749,14 +1793,16 @@ const MangaChapterScreen = () => {
               onPress={() => navigation.navigate('Chat', { chatId: mangaOwner.wallet_address })}
             />
           </View>
-        </Panel>
+        </Glass>
       ) : null}
-      <MangaCommentSection
-        mangaId={mangaId}
-        chapterId={chapterId}
-        isWalletConnected={isWalletConnected}
-        activePublicKey={activePublicKey}
-      />
+      {fullscreen ? null : (
+        <MangaCommentSection
+          mangaId={mangaId}
+          chapterId={chapterId}
+          isWalletConnected={isWalletConnected}
+          activePublicKey={activePublicKey}
+        />
+      )}
       <View style={{ height: 90 }} />
     </View>
   );
@@ -1779,15 +1825,27 @@ const MangaChapterScreen = () => {
         showsVerticalScrollIndicator={false}
       />
 
-      {chromeVisible ? (
+      {fullscreen && chromeVisible ? (
+        <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(160)} style={styles.fsBar}>
+          <Orb icon="compress" label="Exit full screen" onPress={() => setFullscreen(false)} size={40} />
+          <View style={styles.fsCount}>
+            <Text style={styles.pageText}>{currentPage}</Text>
+            <Text style={styles.pageTotal}> / {pages.length}</Text>
+          </View>
+        </Animated.View>
+      ) : null}
+      {chromeVisible && !fullscreen ? (
         <>
           <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(160)} style={styles.topBar}>
-            <IconButton icon="chevron-left" label="Go back" onPress={goBackToSeries} size={38} />
+            <Orb icon="chevron-left" label="Go back" onPress={goBackToSeries} size={38} />
             <View style={{ flex: 1, alignItems: 'center', paddingHorizontal: space.sm }}>
               <Text numberOfLines={1} style={styles.barTitle}>{manga.title}</Text>
               <Text numberOfLines={1} style={type.caption}>{chapterTitle}</Text>
             </View>
-            <IconButton icon="share-alt" label="Share chapter" onPress={() => setShareOpen(true)} size={38} style={{ marginRight: 6 }} />
+            {!isLocked ? (
+              <Orb icon="expand" label="Read in full screen" onPress={() => setFullscreen(true)} size={38} style={{ marginRight: 6 }} />
+            ) : null}
+            <Orb icon="share-alt" label="Share chapter" onPress={() => setShareOpen(true)} size={38} style={{ marginRight: 6 }} />
             <View style={styles.miniStat}>
               <Icon name="star" size={10} color={colors.gold} solid />
               <Text style={styles.miniStatText}>{weeklyPoints !== null ? formatNumber(weeklyPoints) : '…'}</Text>
@@ -1798,12 +1856,12 @@ const MangaChapterScreen = () => {
           </View>
 
           <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(160)} style={styles.bottomBar}>
-            <IconButton icon="step-backward" label="Previous chapter" size={42} onPress={() => prevChapter && goChapter(prevChapter)} style={{ opacity: prevChapter ? 1 : 0.35 }} />
+            <Orb icon="step-backward" label="Previous chapter" size={42} onPress={() => prevChapter && goChapter(prevChapter)} style={{ opacity: prevChapter ? 1 : 0.35 }} />
             <View style={styles.pageIndicator}>
               <Text style={styles.pageText}>{currentPage}</Text>
               <Text style={styles.pageTotal}> / {pages.length}</Text>
             </View>
-            <IconButton icon="step-forward" label="Next chapter" size={42} tone="primary" onPress={() => nextChapterId && goChapter(nextChapterId)} style={{ opacity: nextChapterId ? 1 : 0.35 }} />
+            <Orb icon="step-forward" label="Next chapter" size={42} tone="primary" onPress={() => nextChapterId && goChapter(nextChapterId)} style={{ opacity: nextChapterId ? 1 : 0.35 }} />
           </Animated.View>
         </>
       ) : null}
@@ -1829,7 +1887,7 @@ const MangaChapterScreen = () => {
 
   return (
     <SafeAreaView style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor={colors.bg} />
+      <StatusBar hidden={fullscreen} barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={colors.bg} />
       <Screen>
         {isLocked && !isFirstChapter ? paywall : reader}
         {toast}
@@ -1843,9 +1901,9 @@ const MangaChapterScreen = () => {
         title="Confirm payment"
         footer={
           <View>
-            <GradientButton label={paying ? 'Processing…' : 'Confirm & pay'} icon="shield-alt" onPress={handleConfirmPayment} loading={paying} disabled={paying} />
+            <GBtn label={paying ? 'Processing…' : 'Confirm & pay'} icon="shield-alt" onPress={handleConfirmPayment} loading={paying} disabled={paying} />
             <View style={{ height: space.sm }} />
-            <GhostButton label="Cancel" onPress={closeTx} disabled={paying} />
+            <GGhost label="Cancel" onPress={closeTx} disabled={paying} />
             <Text style={styles.modalNote}>You'll be asked to confirm with your wallet.</Text>
           </View>
         }
@@ -1885,7 +1943,7 @@ const MangaChapterScreen = () => {
           </Text>
         </View>
 
-        <Panel style={{ marginBottom: space.lg }}>
+        <Glass style={{ marginBottom: space.lg }}>
           <SectionHeader title="Writer ATA Payload" icon="code" />
           <View style={{ backgroundColor: colors.bgCard, padding: space.md, borderRadius: radius.md, marginTop: space.sm }}>
             <Text style={[type.caption, { color: colors.textMute, marginBottom: space.xs }]}>Mint:</Text>
@@ -1895,10 +1953,10 @@ const MangaChapterScreen = () => {
             <Text style={[type.caption, { color: colors.textMute, marginBottom: space.xs }]}>ATA:</Text>
             <Text style={[type.body, { fontFamily: 'monospace' }]}>{pioneerPayload?.ata}</Text>
           </View>
-        </Panel>
+        </Glass>
 
         <View style={{ marginTop: space.lg }}>
-          <GradientButton
+          <GBtn
             label="Claim Pioneer Badge"
             icon="award"
             onPress={() => {
@@ -1909,7 +1967,7 @@ const MangaChapterScreen = () => {
             }}
           />
           <View style={{ height: space.sm }} />
-          <GhostButton
+          <GGhost
             label="Decline"
             onPress={() => setShowPioneerModal(false)}
           />
@@ -1933,7 +1991,7 @@ const MangaChapterScreen = () => {
           </Text>
         </View>
 
-        <Panel style={{ marginBottom: space.lg }}>
+        <Glass style={{ marginBottom: space.lg }}>
           <SectionHeader title="ATA Details" icon="code" />
           <View style={{ backgroundColor: colors.bgCard, padding: space.md, borderRadius: radius.md, marginTop: space.sm }}>
             <Text style={[type.caption, { color: colors.textMute, marginBottom: space.xs }]}>Writer Wallet:</Text>
@@ -1943,10 +2001,10 @@ const MangaChapterScreen = () => {
             <Text style={[type.caption, { color: colors.textMute, marginBottom: space.xs }]}>Funding Cost:</Text>
             <Text style={[type.body, { fontFamily: 'monospace' }]}>~0.002 SOL</Text>
           </View>
-        </Panel>
+        </Glass>
 
         <View style={{ marginTop: space.lg }}>
-          <GradientButton
+          <GBtn
             label="Fund ATA & Proceed"
             icon="send"
             onPress={async () => {
@@ -1956,7 +2014,7 @@ const MangaChapterScreen = () => {
             }}
           />
           <View style={{ height: space.sm }} />
-          <GhostButton
+          <GGhost
             label="Skip ATA Funding"
             onPress={() => {
               setShowAtaFundingModal(false);
