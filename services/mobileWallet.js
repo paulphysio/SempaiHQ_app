@@ -82,7 +82,15 @@ function friendly(err) {
   }
   if (code === 4001 || /declin|reject|cancel|denied/i.test(msg)) return new Error('Cancelled in your wallet');
   if (/session|closed|timed? ?out/i.test(msg)) return new Error('The wallet closed before finishing. Please try again.');
-  return err instanceof Error ? err : new Error(msg || 'Wallet request failed');
+  if (/locked/i.test(msg)) return new Error('Unlock your wallet and try again');
+  // Phantom & co: the extension's background worker lost contact ("disconnected port") → -32603.
+  if (code === -32603 || /unexpected error|disconnected port|service worker/i.test(msg)) {
+    return new Error('Your wallet extension lost connection. Unlock it, reload this page and try again.');
+  }
+  // Keep the wallet's own code so a report tells us exactly what failed (e.g. Phantom -32603).
+  const e = new Error(`${msg || 'Wallet request failed'}${code != null ? ` (wallet code ${code})` : ''}`);
+  e.code = code;
+  return e;
 }
 
 /**
@@ -186,14 +194,44 @@ async function linkToAccount(address, signWithWallet) {
  */
 export async function signInWithMobileWallet() {
   if (Platform.OS === 'web') {
-    const { p, address } = await connectBrowser();
-    const { error } = await supabase.auth.signInWithWeb3({
-      chain: 'solana',
-      statement: 'Sign in to SempaiHQ to read, earn and collect.',
-      wallet: { publicKey: new PublicKey(address), signMessage: (m) => browserSignBytes(p, address, m) },
-      options: { url: window.location.origin },
-    });
-    if (error) throw new Error(/disabled|not enabled/i.test(error.message || '') ? 'Wallet sign-in is being switched on. Please use Google for now.' : error.message || 'Sign-in failed');
+    const statement = 'Sign in to SempaiHQ to read, earn and collect.';
+    const options = { url: window.location.origin };
+    const fail = (error) => new Error(/disabled|not enabled/i.test(error?.message || '') ? 'Wallet sign-in is being switched on. Please use Google for now.' : error?.message || 'Sign-in failed');
+    const p = browserWallet();
+    if (!p) throw new Error('No Solana wallet found in this browser. Install Phantom or Solflare and reload.');
+
+    // 1) The wallet's own "Sign in with Solana" request (Phantom, Solflare, Backpack): one prompt
+    //    that connects and signs. 2) If the wallet has no such request or it errors, connect + sign a message.
+    let address = null;
+    if (typeof p.signIn === 'function') {
+      try {
+        const wallet = {
+          signIn: async (input) => {
+            const out = await p.signIn(input);
+            const o = Array.isArray(out) ? out[0] : out;
+            const a = o?.account?.address || o?.address;
+            address = typeof a === 'string' ? a : a?.toBase58?.() || null;
+            return o;
+          },
+        };
+        const { error } = await supabase.auth.signInWithWeb3({ chain: 'solana', statement, wallet, options });
+        if (error) throw fail(error);
+      } catch (e) {
+        if (e?.code === 4001 || /declin|reject|cancel|denied/i.test(String(e?.message))) throw friendly(e);
+        console.warn('[wallet sign-in] signIn failed, trying signMessage:', e?.code, e?.message);
+        address = null;
+      }
+    }
+    if (!address) {
+      const c = await connectBrowser();
+      address = c.address;
+      const { error } = await supabase.auth.signInWithWeb3({
+        chain: 'solana', statement, options,
+        wallet: { publicKey: new PublicKey(address), signMessage: (m) => browserSignBytes(c.p, address, m) },
+      });
+      if (error) throw fail(error);
+    }
+    await saveMwaWallet({ address, kind: 'browser', walletName: p.isPhantom ? 'Phantom' : p.isSolflare ? 'Solflare' : 'Browser wallet' });
     await linkToAccount(address, (msg) => signMessageWithMobileWallet(msg, address));
     return { address };
   }
