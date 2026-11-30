@@ -51,6 +51,12 @@ export default function CreatorDashboardScreen() {
               onPress={() => navigation.navigate('BazaarDashboard')}
             />
             <GelOption
+              icon="university"
+              title="Cash out earnings"
+              description="Your reader payments land in your wallet. Send USDC to your bank through Jupiter."
+              onPress={() => navigation.navigate('Ramp', { tab: 'cashout' })}
+            />
+            <GelOption
               icon="bullhorn"
               tone={colors.gold}
               title="Announcements"

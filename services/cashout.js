@@ -18,7 +18,8 @@ import bs58 from 'bs58';
 import { Buffer } from 'buffer';
 import { RPC_URL, USDC_MINT_ADDRESS } from '../constants';
 
-const SEND_API = 'https://lite-api.jup.ag/send/v1';
+// Keyless lite-api first; Jupiter's main host (same API) if lite-api is ever retired or down.
+const SEND_APIS = ['https://lite-api.jup.ag/send/v1', 'https://api.jup.ag/send/v1'];
 const PRICE_API = 'https://lite-api.jup.ag/price/v3';
 const INVITE_PROGRAM = new PublicKey('inv1tEtSwRMtM44tbvJGNiTxMvDfPVnX9StyqXfDfks');
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
@@ -107,14 +108,33 @@ export async function getSolUsd() {
 const toUnits = (usdc) => BigInt(Math.round(Number(usdc) * 10 ** USDC_DECIMALS)).toString();
 
 async function post(path, body) {
-  const r = await fetch(`${SEND_API}/${path}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok || !j.tx) throw new Error(j.error || `Jupiter is not responding (${r.status})`);
-  return j;
+  let last = null;
+  for (const base of SEND_APIS) {
+    let r;
+    try {
+      r = await fetch(`${base}/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch {
+      last = new Error('Could not reach Jupiter. Check your internet connection.');
+      continue;
+    }
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.tx) return j;
+    // a real answer about this request (bad amount, link not found…) — the other host would say the same
+    if (r.status >= 400 && r.status < 500 && r.status !== 404 && r.status !== 410 && r.status !== 429) throw new Error(j.error || `Jupiter refused this (${r.status})`);
+    if (r.status === 404 && path === 'craft-clawback') throw new Error('This link was already claimed, cancelled or has expired.');
+    last = new Error(j.error || `Jupiter is not responding (${r.status})`);
+  }
+  throw last;
+}
+
+/** Plain words for what Solana says when a send can't go through. */
+function friendlySendError(e) {
+  const m = String(e?.message || e || '');
+  if (/no record of a prior credit|insufficient lamports|0x1\b.*lamport/i.test(m)) return new Error('Not enough SOL for the network cost. Add a little SOL and try again.');
+  if (/insufficient funds|custom program error: 0x1\b/i.test(m)) return new Error('Not enough USDC in your wallet for this amount.');
+  if (/blockhash not found|block height exceeded|expired/i.test(m)) return new Error('That took too long and expired. Nothing was sent — please try again.');
+  if (/cancel|declin|reject/i.test(m)) return new Error('Cancelled in your wallet. Nothing was sent.');
+  return e instanceof Error ? e : new Error(m || 'Something went wrong. Nothing was sent.');
 }
 
 /** Ask Jupiter what sending this amount costs, without creating anything. Returns SOL. */
@@ -135,8 +155,14 @@ const expiryMs = (v) => {
   return Number.isFinite(d) ? d : Date.now() + 7 * 86400_000;
 };
 
-async function sendSigned(base64) {
-  const sig = await connection.sendRawTransaction(Buffer.from(base64, 'base64'), { skipPreflight: false, maxRetries: 3 });
+async function sendSigned(base64, onSent) {
+  let sig;
+  try {
+    sig = await connection.sendRawTransaction(Buffer.from(base64, 'base64'), { skipPreflight: false, maxRetries: 3 });
+  } catch (e) {
+    throw friendlySendError(e);
+  }
+  if (onSent) await onSent(sig); // remember it now, so a slow confirmation can still be checked later
   const until = Date.now() + 75_000;
   while (Date.now() < until) {
     const { value } = await connection.getSignatureStatuses([sig]);
@@ -164,20 +190,57 @@ export async function createCashout({ owner, amount, signTransactionOnly }) {
   });
   const tx = VersionedTransaction.deserialize(Buffer.from(j.tx, 'base64'));
   tx.sign([claim]); // the claim-code key co-signs; the wallet adds the sender signature next
-  const signed = await signTransactionOnly(tx);
+  let signedB64;
+  try {
+    signedB64 = await signTransactionOnly(tx);
+  } catch (e) {
+    throw friendlySendError(e);
+  }
+  if (!signedB64) throw new Error('Cancelled. Nothing was sent.');
+
+  // Some wallet apps rebuild the transaction while signing; sign again with the claim key so it
+  // matches exactly what the wallet signed (same result when nothing changed), and make sure the
+  // wallet really signed before anything goes out.
+  const final = VersionedTransaction.deserialize(Buffer.from(signedB64, 'base64'));
+  final.sign([claim]);
+  const keys = final.message.staticAccountKeys;
+  const ownerAt = keys.findIndex((k) => k.toBase58() === owner);
+  if (ownerAt < 0 || ownerAt >= final.message.header.numRequiredSignatures || final.signatures[ownerAt].every((b) => b === 0)) {
+    throw new Error('Your wallet did not sign. Nothing was sent.');
+  }
+  const signed = Buffer.from(final.serialize()).toString('base64');
 
   const entry = { code, amount: Number(amount), owner, createdAt: Date.now(), expiresAt: expiryMs(j.expiry), sig: null };
-  await upsertLink(entry);
-  const sig = await sendSigned(signed);
-  await upsertLink({ code, sig });
-  return { ...entry, sig };
+  await upsertLink(entry); // the code is saved before anything is broadcast
+  let broadcast = false;
+  try {
+    const sig = await sendSigned(signed, (s) => { broadcast = true; return upsertLink({ code, sig: s }); });
+    return { ...entry, sig };
+  } catch (e) {
+    if (!broadcast) await forgetLink(code); // Solana refused it up front: nothing left the wallet, nothing to track
+    throw e;
+  }
 }
 
-/** waiting = still claimable · gone = claimed, cancelled or expired (the on-chain invite is closed) */
-export async function linkStatus(code) {
+/**
+ * waiting  = still claimable
+ * gone     = it went out and is now claimed, cancelled or expired (the on-chain invite is closed)
+ * notsent  = the send never landed on Solana, so the USDC never left the wallet
+ * unknown  = couldn't check right now
+ * Accepts a saved link ({ code, sig, createdAt }) or just a code.
+ */
+export async function linkStatus(link) {
+  const { code, sig, createdAt = 0 } = typeof link === 'string' ? { code: link } : link || {};
   try {
     const info = await connection.getAccountInfo(invitePda(code));
-    return info ? 'waiting' : 'gone';
+    if (info) return 'waiting';
+    if (typeof link === 'string') return 'gone';
+    if (!sig) return Date.now() - createdAt > 120_000 ? 'notsent' : 'unknown';
+    const { value } = await connection.getSignatureStatuses([sig], { searchTransactionHistory: true });
+    const st = value?.[0];
+    if (st && !st.err) return 'gone';
+    if (st?.err) return 'notsent';
+    return Date.now() - createdAt > 180_000 ? 'notsent' : 'unknown'; // never seen on-chain → it expired unsent
   } catch {
     return 'unknown';
   }
@@ -187,7 +250,13 @@ export async function linkStatus(code) {
 export async function cancelCashout({ owner, code, signTransactionOnly }) {
   const j = await post('craft-clawback', { invitePDA: invitePda(code).toBase58(), sender: owner });
   const tx = VersionedTransaction.deserialize(Buffer.from(j.tx, 'base64'));
-  const signed = await signTransactionOnly(tx);
+  let signed;
+  try {
+    signed = await signTransactionOnly(tx);
+  } catch (e) {
+    throw friendlySendError(e);
+  }
+  if (!signed) throw new Error('Cancelled. The link is still active.');
   const sig = await sendSigned(signed);
   await upsertLink({ code, cancelledSig: sig });
   return sig;

@@ -264,6 +264,15 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
       if ((error as any).code === "23505") return { active: true, already: true };
       throw new Error(error.message);
     }
+    // DAO money feed: the pass payment went straight to the platform (revenue) wallet
+    try {
+      await admin.from("money_events").insert({
+        event_type: "hq_pass", direction: "in", asset: currency, amount: raw / 10 ** decimals,
+        usd_value: usd ?? HQ_PASS_USD, wallet, counterparty: PLATFORM_WALLET, user_id: user.id,
+        title: "HQ Access Pass", detail: `${HQ_PASS_DAYS} days`, tx_sig: signature,
+        meta: { expires_at: expiresAt.toISOString() },
+      });
+    } catch (_) { /* the feed never blocks the pass */ }
     return { active: true, expiresAt: expiresAt.toISOString() };
   },
 
@@ -874,6 +883,45 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
   // co-founder signs each batch in their own wallet, then confirms it here.
 
   /** Admin → Payouts: the pool, recent cycles and the batches still to send. */
+  // ── Admin → Kaiji: what was paid out, and anything stuck or failed ─────────
+  async kaiji_admin({ isAdmin }) {
+    if (!isAdmin) throw new Refuse("Admins only", 403);
+    const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+    const TYPES = ["kaiji_deposit", "kaiji_payout", "kaiji_fee", "kaiji_refund", "kaiji_deposit_refund"];
+    const [{ data: ev30 }, { data: recent }, { data: stuckMatches }, { data: stuckTourneys }] = await Promise.all([
+      admin.from("money_events").select("event_type, amount, title, created_at").in("event_type", TYPES).gte("created_at", since(30)).limit(20000),
+      admin.from("money_events").select("event_type, amount, wallet, title, detail, tx_sig, created_at")
+        .in("event_type", ["kaiji_payout", "kaiji_fee", "kaiji_refund", "kaiji_deposit_refund"])
+        .order("created_at", { ascending: false }).limit(40),
+      admin.from("kaiji_matches").select("id, status, error, wager, outcome, updated_at, tourney_id")
+        .in("status", ["settling", "settle_failed"]).order("updated_at", { ascending: true }).limit(50),
+      admin.from("kaiji_tourneys").select("id, status, error, entry, size, updated_at")
+        .in("status", ["paying", "pay_failed", "finished"]).order("updated_at", { ascending: true }).limit(50),
+    ]);
+    const sum = (rows: any[], pred: (r: any) => boolean) => rows.filter(pred).reduce((s, r) => s + Number(r.amount || 0), 0);
+    const rows = ev30 || [];
+    const weekAgo = since(7);
+    const totals = (from: string | null) => {
+      const r = from ? rows.filter((x) => x.created_at >= from) : rows;
+      return {
+        entries: sum(r, (x) => x.event_type === "kaiji_deposit"),
+        prizes: sum(r, (x) => x.event_type === "kaiji_payout" && x.title !== "Kaiji fee"),
+        fees: sum(r, (x) => x.event_type === "kaiji_fee" || (x.event_type === "kaiji_payout" && x.title === "Kaiji fee")),
+        refunds: sum(r, (x) => x.event_type === "kaiji_refund" || x.event_type === "kaiji_deposit_refund"),
+        payouts: r.filter((x) => x.event_type === "kaiji_payout" && x.title !== "Kaiji fee").length,
+      };
+    };
+    return {
+      week: totals(weekAgo),
+      month: totals(null),
+      recent: recent || [],
+      stuck: [
+        ...(stuckMatches || []).map((m: any) => ({ kind: "match", id: m.id, status: m.status, error: m.error, raw: m.wager, outcome: m.outcome, updated_at: m.updated_at })),
+        ...(stuckTourneys || []).map((t: any) => ({ kind: "tourney", id: t.id, status: t.status, error: t.error, raw: t.entry, size: t.size, updated_at: t.updated_at })),
+      ],
+    };
+  },
+
   async rewards_admin({ isAdmin }) {
     if (!isAdmin) throw new Refuse("Admins only", 403);
     const { data: poolRow } = await admin.from("settings").select("value").eq("key", "reward_pool_10d").maybeSingle();

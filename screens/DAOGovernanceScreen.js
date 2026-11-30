@@ -34,6 +34,8 @@ const TYPE_META = {
   writer_subscription:{ icon: 'heart',           color: '#ff6b9d', label: 'Sub' },
   kaiji_deposit:      { icon: 'coins',           color: '#a78bfa', label: 'Kaiji' },
   kaiji_payout:       { icon: 'trophy',          color: '#44ff88', label: 'Kaiji' },
+  kaiji_fee:          { icon: 'percent',         color: '#a78bfa', label: 'Kaiji fee' },
+  hq_pass:            { icon: 'ticket-alt',      color: '#F36316', label: 'HQ Pass' },
   kaiji_refund:       { icon: 'undo',            color: '#44ff88', label: 'Kaiji' },
   kaiji_deposit_refund:{ icon: 'undo',           color: '#a78bfa', label: 'Kaiji' },
   kaiji_sol_swap:     { icon: 'exchange-alt',    color: '#22d3ee', label: 'Swap' },
@@ -45,8 +47,8 @@ const TYPE_META = {
 
 const FILTERS = [
   { key: 'all', label: 'All' },
-  { key: 'payments', label: 'Payments', types: ['chapter_unlock', 'manga_unlock', 'manga_subscription', 'bazaar_purchase', 'bazaar_lend', 'badge_purchase', 'writer_subscription', 'creator_tip'] },
-  { key: 'kaiji', label: 'Kaiji', types: ['kaiji_deposit', 'kaiji_payout', 'kaiji_refund', 'kaiji_deposit_refund', 'kaiji_sol_swap'] },
+  { key: 'payments', label: 'Payments', types: ['chapter_unlock', 'manga_unlock', 'manga_subscription', 'bazaar_purchase', 'bazaar_lend', 'badge_purchase', 'writer_subscription', 'creator_tip', 'hq_pass'] },
+  { key: 'kaiji', label: 'Kaiji', types: ['kaiji_deposit', 'kaiji_payout', 'kaiji_fee', 'kaiji_refund', 'kaiji_deposit_refund', 'kaiji_sol_swap'] },
   { key: 'swaps', label: 'Swaps', types: ['jupiter_swap', 'kaiji_sol_swap', 'token_send'] },
   { key: 'out', label: 'Payouts', types: ['withdrawal', 'kaiji_payout', 'kaiji_refund', 'kaiji_deposit_refund', 'bazaar_refund'] },
 ];

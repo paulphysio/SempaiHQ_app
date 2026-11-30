@@ -304,6 +304,7 @@ export default function BrowserScreen() {
             setSupportMultipleWindows={false}
             allowsBackForwardNavigationGestures
             allowsInlineMediaPlayback
+            mediaCapturePermissionGrantType="prompt"
             pullToRefreshEnabled
             sharedCookiesEnabled
             thirdPartyCookiesEnabled

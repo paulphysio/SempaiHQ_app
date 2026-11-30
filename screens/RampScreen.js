@@ -3,7 +3,7 @@
 import React, { useState, useContext, useEffect, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, Pressable, Share, Platform, Linking } from 'react-native';
 import KeyboardAvoidingView from '../components/KeyboardSafe';
-import { useFocusEffect } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 import * as WebBrowser from 'expo-web-browser';
 import * as Clipboard from 'expo-clipboard';
@@ -77,8 +77,30 @@ function Steps({ items }) {
 }
 
 // ------------------------------------------------------------------------------------------- Buy
+// MoonPay opens in Sempai's own browser. Its first-time ID check needs the camera (photo of ID +
+// selfie); phones without camera access for the app (APKs before Dec 2026) use the slide-up secure
+// browser instead, which has its own camera access. Nothing opens outside the app either way.
+async function canUseCameraInApp() {
+  if (Platform.OS !== 'android') return Platform.OS === 'ios';
+  try {
+    const { PermissionsAndroid } = require('react-native');
+    const CAM = PermissionsAndroid.PERMISSIONS.CAMERA;
+    if (await PermissionsAndroid.check(CAM)) return true;
+    const r = await PermissionsAndroid.request(CAM, {
+      title: 'Camera for MoonPay',
+      message: 'The first time you buy, MoonPay asks for a photo of your ID and a selfie. Allow the camera so you can do it right here in Sempai.',
+      buttonPositive: 'Allow',
+      buttonNegative: 'Not now',
+    });
+    return r === PermissionsAndroid.RESULTS.GRANTED;
+  } catch {
+    return false;
+  }
+}
+
 function BuyTab({ address }) {
   const { colors } = useTheme();
+  const navigation = useNavigation();
   const [asset, setAsset] = useState('usdc_sol');
   const [method, setMethod] = useState('credit_debit_card');
   const [amountText, setAmountText] = useState('100');
@@ -116,6 +138,7 @@ function BuyTab({ address }) {
     try {
       const url = await buyUrl({ walletAddress: address, asset, usd: amount, method });
       if (Platform.OS === 'web') window.open(url, '_blank', 'noopener');
+      else if (await canUseCameraInApp()) navigation.navigate('Browser', { url });
       else await WebBrowser.openBrowserAsync(url, { dismissButtonStyle: 'close' });
     } catch (e) {
       toast.error(`Could not open MoonPay — ${e.message}`);
@@ -182,7 +205,7 @@ function CodeCard({ link, onCancel, cancelling }) {
 
   const check = useCallback(async () => {
     if (!link.sig && Date.now() - link.createdAt < 120_000) return setStatus('sending');
-    setStatus(await linkStatus(link.code));
+    setStatus(await linkStatus(link));
   }, [link]);
 
   useEffect(() => { if (!link.cancelledSig) check(); }, [check, link.cancelledSig]);
@@ -191,6 +214,7 @@ function CodeCard({ link, onCancel, cancelling }) {
   const label =
     status === 'waiting' ? `Waiting · expires ${new Date(link.expiresAt).toLocaleDateString()}` :
     status === 'gone' ? (link.cancelledSig ? 'Cancelled — USDC returned' : expired ? 'Expired — USDC returned' : 'Claimed') :
+    status === 'notsent' ? 'Not sent — your USDC never left' :
     status === 'sending' ? 'Sending…' :
     status === 'unknown' ? 'Could not check' : 'Checking…';
   const tint = status === 'waiting' ? colors.accent : status === 'gone' ? colors.success : colors.textMuted;
@@ -222,7 +246,7 @@ function CodeCard({ link, onCancel, cancelling }) {
             )}
           </View>
         </>
-      ) : status === 'gone' ? (
+      ) : status === 'gone' || status === 'notsent' ? (
         <Pressable onPress={() => forgetLink(link.code).then(() => onCancel(null))} accessibilityRole="button">
           <Text style={{ color: colors.textMuted, fontSize: 12, marginTop: 6 }}>Remove from this list</Text>
         </Pressable>
@@ -233,6 +257,7 @@ function CodeCard({ link, onCancel, cancelling }) {
 
 function CashOutTab({ address, signTransactionOnly }) {
   const { colors } = useTheme();
+  const navigation = useNavigation();
   const [amountText, setAmountText] = useState('');
   const [bal, setBal] = useState(null);
   const [solUsd, setSolUsd] = useState(null);
@@ -408,6 +433,12 @@ function CashOutTab({ address, signTransactionOnly }) {
 
         <GelButton label={busy ? 'Creating link…' : 'Create cash-out link'} icon="university" loading={busy} disabled={!canSend} onPress={send} style={{ marginTop: 16 }} />
       </GelGlass>
+
+      <Pressable onPress={() => navigation.navigate('Swap')} accessibilityRole="button">
+        <Note icon="exchange-alt">
+          Earnings in SMP, SOL or SKR? Swap them to USDC first, then cash out here. <Text style={{ color: colors.accent, fontWeight: '800' }}>Open Swap →</Text>
+        </Note>
+      </Pressable>
 
       <Note icon="shield-alt">
         Jupiter holds the USDC until you claim it with your code in Jupiter Mobile, then you withdraw to your bank there. Unclaimed links return to your wallet when they expire, and you can cancel one any time before it’s claimed. {Platform.OS === 'web' ? 'On the web, claim codes are kept only while this tab is open, so copy yours.' : 'Your claim codes are saved only on this phone.'}

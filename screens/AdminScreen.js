@@ -14,6 +14,7 @@ import { GelModal } from '../components/gel/GelKit';
 import AdminTeam from '../components/admin/AdminTeam';
 import AdminPulse from '../components/admin/AdminPulse';
 import AdminPayouts from '../components/admin/AdminPayouts';
+import AdminKaiji from '../components/admin/AdminKaiji';
 const TABS = [
   { key: 'pulse', label: 'Pulse', icon: 'heartbeat' },
   { key: 'overview', label: 'Overview', icon: 'chart-line' },
@@ -23,6 +24,7 @@ const TABS = [
   { key: 'bazaar', label: 'Bazaar', icon: 'store' },
   { key: 'announcements', label: 'Alerts', icon: 'bullhorn' },
   { key: 'payouts', label: 'Payouts', icon: 'coins' },
+  { key: 'kaiji', label: 'Kaiji', icon: 'trophy' },
   { key: 'refunds', label: 'Refunds', icon: 'undo' },
 ];
 
@@ -795,6 +797,7 @@ const AdminScreen = () => {
           <View style={st.section}>
             {activeTab === 'pulse' && <AdminPulse />}
             {activeTab === 'payouts' && <AdminPayouts />}
+            {activeTab === 'kaiji' && <AdminKaiji />}
 
             {activeTab === 'overview' && (
               <>
