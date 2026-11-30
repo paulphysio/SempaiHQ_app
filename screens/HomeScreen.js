@@ -45,8 +45,8 @@ const SPOT_W = SCREEN_W - GUTTER * 2;
 const SPOT_GAP = space.md;
 
 const EXPLORE = [
-  { key: 'kaiji', title: 'Kaiji', desc: 'Card battles — stake and win SMP', icon: 'chess-knight', path: 'Kaiji', requiresWallet: true, image: require('../assets/kaiji/kaiji.png') },
-  { key: 'dao', title: 'DAO Governance', desc: 'Vote on what SempaiHQ builds next', icon: 'landmark', path: 'DAOGovernance', requiresWallet: true, image: require('../assets/images/dao.jpg') },
+  { key: 'kaiji', title: 'Kaiji', desc: 'Card battles — stake and win SKR', icon: 'chess-knight', path: 'Kaiji', requiresWallet: true, image: require('../assets/kaiji/kaiji.png'), coin: { logo: require('../assets/images/skr-logo.png'), label: 'SKR' } },
+  { key: 'dao', title: 'DAO Governance', desc: 'Vote on what SempaiHQ builds next', icon: 'landmark', path: 'DAOGovernance', requiresWallet: true, image: require('../assets/images/dao-hero.jpg') },
   { key: 'bazaar', title: 'Bazaar', desc: 'Buy and sell indie books', icon: 'store', path: 'Bazaar', requiresWallet: false, image: require('../assets/images/novel-3.jpg') },
   { key: 'kiss', title: 'Start Here', desc: 'How SempaiHQ works', icon: 'compass', path: 'KeepItSimple', requiresWallet: false, image: require('../assets/images/novel-4.jpg') },
 ];
@@ -184,6 +184,12 @@ const ExploreTile = ({ item, locked, onPress, styles, colors, isDark }) => (
         end={{ x: 0.8, y: 0.8 }}
         style={StyleSheet.absoluteFill}
       />
+      {item.coin ? (
+        <View style={{ position: 'absolute', top: 8, left: 8, flexDirection: 'row', alignItems: 'center', gap: 5, paddingLeft: 3, paddingRight: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: 'rgba(0,0,0,0.55)' }}>
+          <Image source={item.coin.logo} style={{ width: 16, height: 16, borderRadius: 8 }} />
+          <Text style={{ color: '#fff', fontSize: 10, fontWeight: '900', letterSpacing: 1 }}>{item.coin.label}</Text>
+        </View>
+      ) : null}
       {locked ? (
         <View style={[styles.lockChip, { borderColor: `${colors.gold}88` }]}>
           <FontAwesome5 name="lock" size={8} color={colors.gold} solid />

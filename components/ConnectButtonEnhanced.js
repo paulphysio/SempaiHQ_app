@@ -24,7 +24,7 @@ import {
 } from '../services/walletVault';
 import { readerAction } from '../services/readerActions';
 import {
-  isMwaAvailable, loadMwaWallet, forgetMwaWallet, connectMobileWallet,
+  isWalletAppAvailable, loadMwaWallet, forgetMwaWallet, connectMobileWallet,
   signMessageWithMobileWallet, signTransactionWithMobileWallet,
 } from '../services/mobileWallet';
 
@@ -990,7 +990,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
         signMessageOnly,
         messageSigner,
         connectWalletApp,
-        walletAppAvailable: isMwaAvailable(),
+        walletAppAvailable: isWalletAppAvailable(),
         isLoading,
         error,
         useBiometrics,

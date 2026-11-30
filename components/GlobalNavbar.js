@@ -1,19 +1,17 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { View, Text, Pressable, Image, Animated, Easing, Platform, StyleSheet, Modal } from 'react-native';
-import * as Clipboard from 'expo-clipboard';
+import { View, Text, Pressable, Image, Animated, Easing, Platform } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { useGoogleAuth } from './GoogleAuthProvider';
-import { EmbeddedWalletContext } from './ConnectButtonEnhanced';
+import { useAuth } from '../context/AuthContext';
+import { supabase } from '../services/supabaseClient';
 import { useTheme } from '../context/ThemeContext';
 import { getGlobalNavbarStyles } from '../styles/GlobalNavbarStyles';
 import { goToTopLevel } from '../utils/navigation';
 import { LOGO } from '../theme/tokens';
-import { toast } from './Toast';
 import GelOrb from './nav/GelOrb';
-import { GelGlass } from './gel/GelKit';
 import { haptics } from '../utils/haptics';
 
 /** Glossy gel pill — same material as the orbs, stretched. */
@@ -56,52 +54,36 @@ const GelPill = ({ lit, tint, onPress, disabled, label, children, styles, colors
 const GlobalNavbar = () => {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const { session, signIn } = useGoogleAuth();
-  const walletContext = React.useContext(EmbeddedWalletContext);
-  const wallet = walletContext?.wallet;
-  const address = wallet?.publicKey?.toString();
-  const disconnectWallet = walletContext?.disconnectWallet;
-  const setShowModal = walletContext?.setShowModal;
-  const walletBusy = walletContext?.isLoading;
+  const { signIn } = useGoogleAuth();
   const { isDark, toggleTheme, colors } = useTheme();
   const styles = useMemo(() => getGlobalNavbarStyles(colors, isDark), [colors, isDark]);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const { user, isAuthenticated } = useAuth();
+  const myId = isAuthenticated ? user?.id : null;
+  const [me, setMe] = useState(null); // { name, image }
+  const [avatarFailed, setAvatarFailed] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    setAvatarFailed(false);
+    if (!myId) { setMe(null); return undefined; }
+    supabase.from('users').select('name, image').eq('id', myId).maybeSingle()
+      .then(({ data }) => { if (alive) setMe(data || null); })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [myId]);
 
   // One entrance, then the bar stays still: the life is in the glow, not motion.
   const enter = useRef(new Animated.Value(0)).current;
-  const menuAnim = useRef(new Animated.Value(0)).current;
   useEffect(() => {
     Animated.timing(enter, { toValue: 1, duration: 320, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }, [enter]);
-  useEffect(() => {
-    Animated.spring(menuAnim, { toValue: menuOpen ? 1 : 0, useNativeDriver: true, speed: 22, bounciness: 6 }).start();
-  }, [menuOpen, menuAnim]);
-
   const goHome = useCallback(() => goToTopLevel(navigation, 'Home'), [navigation]);
-  const onWallet = () => {
-    if (!wallet) {
-      setShowModal?.(true);
-      return;
-    }
-    haptics.open();
-    setMenuOpen((v) => !v);
+  // Your picture → your profile, in one tap (no wallet address on screen — safer for screenshots).
+  const openProfile = () => {
+    haptics.tap();
+    if (myId) navigation.navigate('Profile', { userId: myId });
   };
-  const copy = async () => {
-    setMenuOpen(false);
-    if (!address) return;
-    await Clipboard.setStringAsync(address);
-    toast.success('Wallet address copied');
-  };
-  const openWallet = () => {
-    setMenuOpen(false);
-    goToTopLevel(navigation, 'Wallet');
-  };
-  const disconnect = () => {
-    setMenuOpen(false);
-    disconnectWallet?.();
-  };
+  const initial = String(me?.name || user?.name || 'R').charAt(0).toUpperCase();
 
-  const short = address ? `${address.slice(0, 4)}…${address.slice(-4)}` : '';
   const sealColors = ['rgba(0,0,0,0)', colors.accent, colors.gold, 'rgba(0,0,0,0)'];
   const topInset = Platform.OS === 'ios' ? insets.top : 0;
 
@@ -172,82 +154,29 @@ const GlobalNavbar = () => {
             breathe={false}
           />
 
-          {!session ? (
+          {!isAuthenticated ? (
             <GelPill lit onPress={signIn} label="Sign in with Google" styles={styles} colors={colors} isDark={isDark}>
               <FontAwesome5 name="google" size={13} color="#FFFFFF" brand />
               <Text style={[styles.pillText, { color: '#FFFFFF' }]}>Sign in</Text>
             </GelPill>
-          ) : wallet ? (
-            <GelPill
-              onPress={onWallet}
-              disabled={walletBusy}
-              tint={colors.success}
-              label={`Wallet ${short}, open wallet menu`}
-              styles={styles}
-              colors={colors}
-              isDark={isDark}
-            >
-              <View style={[styles.statusDot, { backgroundColor: colors.success, shadowColor: colors.success }]} />
-              <Text style={[styles.pillText, { color: colors.textPrimary }]}>{short}</Text>
-              <FontAwesome5 name={menuOpen ? 'chevron-up' : 'chevron-down'} size={10} color={colors.textMuted} />
-            </GelPill>
           ) : (
-            <GelPill lit onPress={onWallet} disabled={walletBusy} label="Connect wallet" styles={styles} colors={colors} isDark={isDark}>
-              <FontAwesome5 name="wallet" size={13} color="#FFFFFF" solid />
-              <Text style={[styles.pillText, { color: '#FFFFFF' }]}>Connect</Text>
-            </GelPill>
+            <Pressable onPress={openProfile} hitSlop={8} accessibilityRole="button" accessibilityLabel="Open my profile"
+              style={({ pressed }) => pressed && { transform: [{ scale: 0.92 }] }}>
+              <LinearGradient colors={[colors.accentHi, colors.gold, colors.accentDeep]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+                style={{ width: 40, height: 40, borderRadius: 20, padding: 2, shadowColor: colors.accent, shadowOpacity: 0.45, shadowRadius: 8, elevation: 4 }}>
+                <View style={{ flex: 1, borderRadius: 18, overflow: 'hidden', backgroundColor: colors.bgCard, alignItems: 'center', justifyContent: 'center' }}>
+                  {me?.image && !avatarFailed ? (
+                    <Image source={{ uri: me.image }} style={{ width: '100%', height: '100%' }} onError={() => setAvatarFailed(true)} />
+                  ) : (
+                    <Text style={{ color: colors.accent, fontWeight: '900', fontSize: 16 }}>{initial}</Text>
+                  )}
+                </View>
+              </LinearGradient>
+            </Pressable>
           )}
         </View>
       </View>
 
-      {/* In a Modal: Android doesn't deliver touches outside a parent's bounds,
-          and the backdrop gives tap-anywhere-to-close for free. */}
-      <Modal
-        visible={!!wallet && menuOpen}
-        transparent
-        animationType="none"
-        statusBarTranslucent
-        onRequestClose={() => setMenuOpen(false)}
-      >
-        <Pressable style={StyleSheet.absoluteFill} onPress={() => setMenuOpen(false)} accessibilityLabel="Close wallet menu" />
-        <Animated.View
-          style={[
-            styles.dropdown,
-            {
-              top: topInset + 56,
-              opacity: menuAnim,
-              transform: [
-                { translateY: menuAnim.interpolate({ inputRange: [0, 1], outputRange: [-8, 0] }) },
-                { scale: menuAnim.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
-              ],
-            },
-          ]}
-        >
-          <GelGlass radius={22}>
-          <View style={styles.dropdownHead}>
-            <Text style={styles.dropdownLabel}>CONNECTED WALLET</Text>
-            <Text style={styles.dropdownAddress}>{address ? `${address.slice(0, 8)}…${address.slice(-6)}` : ''}</Text>
-          </View>
-          {[
-            { icon: 'copy', label: 'Copy address', onPress: copy },
-            { icon: 'wallet', label: 'Open wallet', onPress: openWallet },
-            { icon: 'unlink', label: 'Disconnect', onPress: disconnect, danger: true },
-          ].map((item) => (
-            <Pressable
-              key={item.label}
-              onPress={item.onPress}
-              style={({ pressed }) => [styles.dropdownItem, pressed && styles.pressed]}
-              accessibilityRole="button"
-            >
-              <View style={[styles.dropdownIcon, item.danger && { backgroundColor: `${colors.danger}22` }]}>
-                <FontAwesome5 name={item.icon} size={12} color={item.danger ? colors.danger : colors.accent} solid />
-              </View>
-              <Text style={[styles.dropdownText, item.danger && { color: colors.danger }]}>{item.label}</Text>
-            </Pressable>
-          ))}
-          </GelGlass>
-        </Animated.View>
-      </Modal>
     </Animated.View>
   );
 };

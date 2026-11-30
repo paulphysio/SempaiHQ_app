@@ -12,7 +12,9 @@ import {
   RefreshControl,
   Linking,
   Animated,
+  Image,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useNavigation } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 import { supabase } from '../services/supabaseClient';
@@ -164,8 +166,6 @@ const DAOGovernanceScreen = () => {
           <View style={styles.rowBottom}>
             <Text style={styles.rowMeta} numberOfLines={1}>
               {meta.label}
-              {item.counterparty ? ` · ${shortAddr(item.counterparty)}` : ''}
-              {item.wallet ? ` · ${shortAddr(item.wallet)}` : ''}
             </Text>
             <Text style={styles.rowTime}>{timeAgo(item.created_at)}</Text>
           </View>
@@ -179,6 +179,16 @@ const DAOGovernanceScreen = () => {
 
   return (
     <View style={styles.container}>
+      {/* Backdrop: the Erechtheion caryatids, washed into the theme so text stays readable */}
+      <Image source={require('../assets/images/dao-bg.jpg')} style={StyleSheet.absoluteFill} resizeMode="cover" accessibilityIgnoresInvertColors />
+      <LinearGradient
+        pointerEvents="none"
+        colors={isDark
+          ? ['rgba(10,12,20,0.55)', 'rgba(10,12,20,0.82)', colors.bg]
+          : ['rgba(255,250,240,0.55)', 'rgba(255,250,240,0.85)', colors.bg]}
+        locations={[0, 0.45, 1]}
+        style={StyleSheet.absoluteFill}
+      />
       {/* Header */}
       <GelPageHeader
         title="DAO Governance"

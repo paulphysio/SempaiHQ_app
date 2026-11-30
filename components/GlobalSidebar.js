@@ -65,7 +65,7 @@ const GROUPS = [
       { name: 'Notifications', screen: 'NotificationSettings', icon: 'bell' },
       { name: 'Badges', screen: 'Badges', icon: 'award' },
       { name: 'Leaderboard', screen: 'Leaderboard', icon: 'trophy' },
-      { name: 'Kaiji', screen: 'Kaiji', icon: 'language' },
+      { name: 'Kaiji', screen: 'Kaiji', icon: 'language', image: require('../assets/images/skr-logo.png') },
     ],
   },
   {
@@ -182,7 +182,11 @@ const Group = React.memo(({ group, open, onToggle, currentRoute, onNavigate, sty
                 accessibilityState={{ selected: active }}
               >
                 <View style={styles.itemIcon}>
-                  <FontAwesome5 name={item.icon} size={14} color={active ? colors.accent : colors.textMuted} solid />
+                  {item.image ? (
+                    <Image source={item.image} style={{ width: 18, height: 18, borderRadius: 9 }} accessibilityIgnoresInvertColors />
+                  ) : (
+                    <FontAwesome5 name={item.icon} size={14} color={active ? colors.accent : colors.textMuted} solid />
+                  )}
                 </View>
                 <Text style={[styles.itemText, active && styles.itemTextActive]} numberOfLines={1}>{item.name}</Text>
                 {active ? <View style={styles.activeDot} /> : null}

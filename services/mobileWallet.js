@@ -6,6 +6,9 @@
  * Startup safety: the MWA library grabs its native module the moment it loads and throws when the
  * module is missing (every APK before the December 2026 build). So it is only ever required inside
  * functions, after isMwaAvailable() said yes — never imported at the top of a file.
+ *
+ * Web app (app.sempaihq.com): the same flows run through a browser wallet instead — the Phantom,
+ * Solflare or Backpack extension, or those apps' own in-app browsers.
  */
 import { Platform, NativeModules, TurboModuleRegistry } from 'react-native';
 import { PublicKey, Transaction, VersionedTransaction } from '@solana/web3.js';
@@ -38,6 +41,17 @@ export function isSeekerDevice() {
   const c = Platform.constants || {};
   return /seeker|saga|solana ?mobile|solanamobile/i.test(`${c.Model || ''} ${c.Brand || ''} ${c.Manufacturer || ''}`);
 }
+
+/** Browser wallet injected into the page (web app only). */
+function browserWallet() {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const w = window;
+  return w.phantom?.solana || w.solflare || w.backpack?.solana || (w.solana?.connect ? w.solana : null) || null;
+}
+export const isBrowserWalletAvailable = () => !!browserWallet();
+
+/** Can this device use an outside wallet? (Seeker / Android wallet app, or a browser wallet on the web) */
+export const isWalletAppAvailable = () => isMwaAvailable() || isBrowserWalletAvailable();
 
 const lib = () => require('@solana-mobile/mobile-wallet-adapter-protocol-web3js');
 
@@ -103,6 +117,31 @@ async function session(work, { expectAddress } = {}) {
   }
 }
 
+async function connectBrowser(expectAddress) {
+  const p = browserWallet();
+  if (!p) throw new Error('No Solana wallet found in this browser. Install Phantom or Solflare and reload.');
+  try {
+    if (!p.publicKey || !p.isConnected) await p.connect();
+  } catch (e) {
+    throw friendly(e);
+  }
+  const address = p.publicKey?.toBase58?.() || String(p.publicKey || '');
+  if (!address) throw new Error('Your wallet did not share an account');
+  if (expectAddress && address !== expectAddress) {
+    throw new Error(`Switch your wallet to ${expectAddress.slice(0, 4)}…${expectAddress.slice(-4)} and try again`);
+  }
+  await saveMwaWallet({ address, kind: 'browser', walletName: p.isPhantom ? 'Phantom' : p.isSolflare ? 'Solflare' : 'Browser wallet' });
+  return { p, address };
+}
+
+async function browserSignBytes(p, address, message) {
+  let out;
+  try { out = await p.signMessage(message, 'utf8'); } catch (e) { throw friendly(e); }
+  const sig = out instanceof Uint8Array ? out : new Uint8Array(out?.signature || []);
+  if (sig.length !== 64 || !nacl.sign.detached.verify(message, sig, bs58.decode(address))) throw new Error('Wallet signature did not check out');
+  return sig;
+}
+
 /** MWA returns either the 64-byte signature or message+signature; give back just the signature. */
 function signatureOf(signed, message) {
   const bytes = signed instanceof Uint8Array ? signed : new Uint8Array(signed || []);
@@ -146,6 +185,18 @@ async function linkToAccount(address, signWithWallet) {
  * Returns { address }.
  */
 export async function signInWithMobileWallet() {
+  if (Platform.OS === 'web') {
+    const { p, address } = await connectBrowser();
+    const { error } = await supabase.auth.signInWithWeb3({
+      chain: 'solana',
+      statement: 'Sign in to SempaiHQ to read, earn and collect.',
+      wallet: { publicKey: new PublicKey(address), signMessage: (m) => browserSignBytes(p, address, m) },
+      options: { url: window.location.origin },
+    });
+    if (error) throw new Error(/disabled|not enabled/i.test(error.message || '') ? 'Wallet sign-in is being switched on. Please use Google for now.' : error.message || 'Sign-in failed');
+    await linkToAccount(address, (msg) => signMessageWithMobileWallet(msg, address));
+    return { address };
+  }
   const result = await session(async (w, account) => {
     const wallet = {
       publicKey: new PublicKey(account.b58),
@@ -171,6 +222,11 @@ export async function signInWithMobileWallet() {
 
 /** Use the wallet for an account that is already signed in (e.g. with Google). Returns { address }. */
 export async function connectMobileWallet() {
+  if (Platform.OS === 'web') {
+    const { address } = await connectBrowser();
+    await linkToAccount(address, (msg) => signMessageWithMobileWallet(msg, address));
+    return { address };
+  }
   const { address } = await session(async (w, account) => ({ address: account.b58 }));
   await linkToAccount(address, (msg) => signMessageWithMobileWallet(msg, address));
   return { address };
@@ -179,11 +235,19 @@ export async function connectMobileWallet() {
 /** Sign raw bytes. Returns the 64-byte signature. */
 export async function signMessageWithMobileWallet(message, expectAddress) {
   const bytes = message instanceof Uint8Array ? message : new TextEncoder().encode(String(message));
+  if (Platform.OS === 'web') {
+    const { p, address } = await connectBrowser(expectAddress);
+    return browserSignBytes(p, address, bytes);
+  }
   return session((w, account) => signBytes(w, account, bytes), { expectAddress });
 }
 
 /** Ask the wallet to sign (not send) one transaction. Returns the signed transaction. */
 export async function signTransactionWithMobileWallet(transaction, expectAddress) {
+  if (Platform.OS === 'web') {
+    const { p } = await connectBrowser(expectAddress);
+    try { return await p.signTransaction(transaction); } catch (e) { throw friendly(e); }
+  }
   return session(async (w) => {
     const [signed] = await w.signTransactions({ transactions: [transaction] });
     if (!(signed instanceof Transaction || signed instanceof VersionedTransaction)) throw new Error('Wallet returned an unexpected transaction');

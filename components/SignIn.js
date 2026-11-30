@@ -16,10 +16,11 @@ import { BrandBackdrop, BrandMark, SCREEN_W } from './brand/Brand';
 import { radius, space } from '../theme/tokens';
 import { haptics } from '../utils/haptics';
 import { FontAwesome5 } from '@expo/vector-icons';
-import { isMwaAvailable, isSeekerDevice, signInWithMobileWallet } from '../services/mobileWallet';
+import { isWalletAppAvailable, isSeekerDevice, signInWithMobileWallet } from '../services/mobileWallet';
 
-// Checked once: does this APK have wallet-app support, and is this a Seeker?
-const WALLET_APP = isMwaAvailable();
+// Checked once: can this device use an outside wallet (Seeker / Android wallet app / browser wallet),
+// and is this a Seeker?
+const WALLET_APP = isWalletAppAvailable();
 const SEEKER = WALLET_APP && isSeekerDevice();
 
 /*

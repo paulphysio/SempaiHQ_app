@@ -6,6 +6,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { supabase } from '../services/supabaseClient';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
 import AutopaySettings from '../components/AutopaySettings';
 import pioneerBadgeImg from '../assets/badges/pioneer.webp';
 import seekerBadgeImg from '../assets/badges/seeker.webp';
@@ -78,6 +79,7 @@ const ProfileScreen = () => {
   const route = useRoute();
   const insets = useSafeAreaInsets();
   const { userId } = route.params || {};
+  const { user: authUser } = useAuth();
   const walletContext = useContext(EmbeddedWalletContext);
   const wallet = walletContext?.wallet;
   const isWalletConnected = !!wallet?.publicKey;
@@ -174,7 +176,7 @@ const ProfileScreen = () => {
         setIsPioneer(normalised.some((b) => b.type === 'pioneer'));
         setIsSeeker(normalised.some((b) => b.type === 'seeker'));
         setUserBadges(normalised);
-        setIsOwnProfile(!!activeWalletAddress && activeWalletAddress === user.wallet_address);
+        setIsOwnProfile((!!activeWalletAddress && activeWalletAddress === user.wallet_address) || (!!authUser?.id && authUser.id === user.id));
         setReadingStats(readingRes ? { ...EMPTY_STATS, ...readingRes } : EMPTY_STATS);
         setCreatorData({ ...user, ...(profileRes?.data || {}) });
         setNovels(Array.isArray(novelsRes?.data) ? novelsRes.data : []);
@@ -257,7 +259,7 @@ const ProfileScreen = () => {
   };
 
   // ------------------------------------------------------------------ derived
-  const displayName = creatorData?.name || creatorData?.wallet_address?.slice(0, 8) || 'Unknown';
+  const displayName = creatorData?.name || 'Reader';
   const shortWallet = creatorData?.wallet_address
     ? `${creatorData.wallet_address.slice(0, 6)}...${creatorData.wallet_address.slice(-4)}`
     : '';
@@ -542,24 +544,6 @@ const ProfileScreen = () => {
           <Text style={styles.placeholder}>No social links added</Text>
         )}
 
-        {shortWallet ? (
-          <View style={styles.walletRow}>
-            <View style={styles.walletLeft}>
-              <FontAwesome5 name="wallet" size={14} color={palette.gold} />
-              <Text style={styles.walletText} numberOfLines={1}>
-                {shortWallet}
-              </Text>
-            </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-              {copied ? <Text style={styles.copiedTag}>COPIED</Text> : null}
-              <PressScale onPress={copyWallet} accessibilityLabel="Copy wallet address">
-                <View style={styles.copyBtn}>
-                  <FontAwesome5 name={copied ? 'check' : 'copy'} size={13} color={copied ? palette.success : palette.textPrimary} />
-                </View>
-              </PressScale>
-            </View>
-          </View>
-        ) : null}
       </View>
     </MangaPanel>
   );
