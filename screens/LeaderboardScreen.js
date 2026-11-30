@@ -174,6 +174,24 @@ const LeaderboardScreen = () => {
         subtitle="Top readers on SempaiHQ"
         right={<View pointerEvents="none"><GelOrb icon="trophy" size={36} lit breathe={false} iconSize={14} /></View>}
       />
+      {/* 10-day reward pool */}
+      <TouchableOpacity
+        activeOpacity={0.85}
+        onPress={() => navigation.navigate('Rewards')}
+        accessibilityRole="button"
+        accessibilityLabel="Open 10-day rewards"
+        style={{ marginHorizontal: 16, marginBottom: 10, borderRadius: 22, overflow: 'hidden' }}
+      >
+        <LinearGradient colors={[colors.accentHi, colors.accent, colors.accentDeep]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, paddingHorizontal: 16 }}>
+          <FontAwesome5 name="coins" size={18} color="#fff" solid />
+          <View style={{ flex: 1 }}>
+            <Text style={{ color: '#fff', fontWeight: '900', fontSize: 15 }}>10-Day Rewards</Text>
+            <Text style={{ color: 'rgba(255,255,255,0.88)', fontSize: 12 }}>See your share of the SMP pool — paid every 10 days</Text>
+          </View>
+          <FontAwesome5 name="chevron-right" size={13} color="#fff" />
+        </LinearGradient>
+      </TouchableOpacity>
       <GelChips
         options={[{ value: 'week', label: 'Weekly' }, { value: 'month', label: 'Monthly' }, { value: 'all', label: 'All time' }]}
         value={timeFrame}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useContext, useCallback } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, SafeAreaView, RefreshControl, StyleSheet, TextInput, Modal, KeyboardAvoidingView, Platform } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { supabase } from '../services/supabaseClient';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
@@ -13,6 +13,7 @@ import { gelAlert } from '../components/gel/GelAlert';
 import { GelModal } from '../components/gel/GelKit';
 import AdminTeam from '../components/admin/AdminTeam';
 import AdminPulse from '../components/admin/AdminPulse';
+import AdminPayouts from '../components/admin/AdminPayouts';
 const TABS = [
   { key: 'pulse', label: 'Pulse', icon: 'heartbeat' },
   { key: 'overview', label: 'Overview', icon: 'chart-line' },
@@ -21,7 +22,7 @@ const TABS = [
   { key: 'content', label: 'Content', icon: 'book-open' },
   { key: 'bazaar', label: 'Bazaar', icon: 'store' },
   { key: 'announcements', label: 'Alerts', icon: 'bullhorn' },
-  { key: 'rewards', label: 'Rewards', icon: 'trophy' },
+  { key: 'payouts', label: 'Payouts', icon: 'coins' },
   { key: 'refunds', label: 'Refunds', icon: 'undo' },
 ];
 
@@ -33,7 +34,9 @@ const AdminScreen = () => {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState('pulse');
+  const route = useRoute();
+  const [activeTab, setActiveTab] = useState(route.params?.tab || 'pulse');
+  useEffect(() => { if (route.params?.tab) setActiveTab(route.params.tab); }, [route.params?.tab]);
   const [isAdmin, setIsAdmin] = useState(false);
   const [adminChecked, setAdminChecked] = useState(false);
 
@@ -791,6 +794,7 @@ const AdminScreen = () => {
         ) : (
           <View style={st.section}>
             {activeTab === 'pulse' && <AdminPulse />}
+            {activeTab === 'payouts' && <AdminPayouts />}
 
             {activeTab === 'overview' && (
               <>

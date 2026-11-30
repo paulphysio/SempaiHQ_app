@@ -65,6 +65,7 @@ const GROUPS = [
       { name: 'Notifications', screen: 'NotificationSettings', icon: 'bell' },
       { name: 'Badges', screen: 'Badges', icon: 'award' },
       { name: 'Leaderboard', screen: 'Leaderboard', icon: 'trophy' },
+      { name: '10-Day Rewards', screen: 'Rewards', icon: 'coins' },
       { name: 'Kaiji', screen: 'Kaiji', icon: 'language', image: require('../assets/images/skr-logo.png') },
     ],
   },

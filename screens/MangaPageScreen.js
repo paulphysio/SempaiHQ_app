@@ -6,6 +6,7 @@ import Icon from 'react-native-vector-icons/FontAwesome5';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { supabase, FUNCTIONS_URL } from '../services/supabaseClient';
 import { readerAction } from '../services/readerActions';
+import { nextRewardPayout } from '../utils/rewardCycle';
 import { getReadingProgressMap } from '../services/readingProgress';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import ConnectButton from '../components/ConnectButton';
@@ -77,61 +78,19 @@ const MangaPageScreen = () => {
 
   /* ───── weekly reward countdown (interval is now cleaned up correctly) ───── */
   useEffect(() => {
-    let interval;
-    let cancelled = false;
-
-    const nextSundayMidnight = (last) => {
-      const d = new Date(last);
-      d.setDate(last.getDate() + ((7 - last.getDay()) % 7 || 7));
-      d.setHours(0, 0, 0, 0);
-      return d;
+    // Countdown to the next 10-day reward payout (utils/rewardCycle)
+    const tick = () => {
+      const diff = nextRewardPayout().getTime() - Date.now();
+      setCountdown({
+        d: Math.floor(diff / 86400000),
+        h: Math.floor((diff / 3600000) % 24),
+        m: Math.floor((diff / 60000) % 60),
+        s: Math.floor((diff / 1000) % 60),
+      });
     };
-
-    const resetTimer = async () => {
-      // The server restarts the countdown only when it's actually due.
-      const res = await readerAction('reward_timer_reset');
-      const error = res.ok ? null : { message: res.error };
-      if (error) {
-        console.error('Timer reset failed:', error.message);
-        if (!cancelled) setCountdown('Error');
-      } else if (!cancelled) {
-        init();
-      }
-    };
-
-    const init = async () => {
-      const { data, error } = await supabase.from('settings').select('value').eq('key', 'weekly_reward_timer').single();
-      if (cancelled) return;
-      if (error || !data) {
-        setCountdown('Unknown');
-        return;
-      }
-      const end = nextSundayMidnight(new Date(data.value));
-      const tick = () => {
-        const diff = end - new Date();
-        if (diff <= 0) {
-          clearInterval(interval);
-          setCountdown('Resetting…');
-          resetTimer();
-          return;
-        }
-        setCountdown({
-          d: Math.floor(diff / 86400000),
-          h: Math.floor((diff / 3600000) % 24),
-          m: Math.floor((diff / 60000) % 60),
-          s: Math.floor((diff / 1000) % 60),
-        });
-      };
-      clearInterval(interval);
-      tick();
-      interval = setInterval(tick, 1000);
-    };
-
-    init();
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
   }, []);
 
   const checkBalance = async () => {

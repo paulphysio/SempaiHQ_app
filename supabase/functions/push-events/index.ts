@@ -219,6 +219,19 @@ const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
     await sendPush(admin, targets, { title: 'New novel on SempaiHQ ✍️', body, data: { type: 'new_novel', novelId: r.id }, category: 'releases' });
   },
 
+  // 10-day rewards: a cycle closed with payouts waiting → every admin (co-founders sign the batches)
+  async reward_cycles(r) {
+    if (r.status !== 'ready') return;
+    if (!(await once(`reward-cycle-ready:${r.cycle_no}`))) return;
+    const { data: admins } = await admin.from('users').select('id').eq('isSuperuser', true);
+    const ids = (admins || []).map((a: any) => a.id);
+    if (!ids.length) return;
+    const { count } = await admin.from('reward_payouts').select('id', { count: 'exact', head: true }).eq('cycle_no', r.cycle_no).eq('status', 'pending');
+    const body = `${count || 0} readers are waiting for ${Math.round(Number(r.pool_smp)).toLocaleString()} SMP. Open Admin → Payouts to sign.`;
+    await addToBell(admin, ids, { type: 'rewards_ready', message: `10-day rewards ready: ${body}` });
+    await sendPush(admin, ids, { title: '💸 Reward payouts ready to sign', body, data: { type: 'admin_payouts' }, category: 'money' });
+  },
+
   // Kaiji: an open game → past Kaiji players; a finished match → both players
   async kaiji_matches(r, old) {
     if (r.status === 'waiting') {

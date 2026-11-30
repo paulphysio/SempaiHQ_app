@@ -869,6 +869,110 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     };
   },
 
+  // ─── 10-day reward cycles (migrations/20261211_reward_cycles.sql) ─────────
+  // The database closes each cycle and splits payouts into batches of 8; a
+  // co-founder signs each batch in their own wallet, then confirms it here.
+
+  /** Admin → Payouts: the pool, recent cycles and the batches still to send. */
+  async rewards_admin({ isAdmin }) {
+    if (!isAdmin) throw new Refuse("Admins only", 403);
+    const { data: poolRow } = await admin.from("settings").select("value").eq("key", "reward_pool_10d").maybeSingle();
+    const { data: cycles } = await admin.from("reward_cycles").select("*").order("cycle_no", { ascending: false }).limit(8);
+    const { data: pending } = await admin.from("reward_payouts")
+      .select("id, cycle_no, batch_no, user_id, wallet_address, amount_smp, points")
+      .eq("status", "pending").order("cycle_no").order("batch_no").order("amount_smp", { ascending: false }).limit(2000);
+    const ids = uniq((pending || []).map((p: any) => p.user_id));
+    const names: Record<string, string> = {};
+    for (let i = 0; i < ids.length; i += 200) {
+      const { data } = await admin.from("users").select("id, name").in("id", ids.slice(i, i + 200));
+      (data || []).forEach((u: any) => { names[u.id] = u.name; });
+    }
+    const batches: Record<string, any> = {};
+    for (const p of pending || []) {
+      const key = `${p.cycle_no}:${p.batch_no}`;
+      batches[key] ||= { cycle_no: p.cycle_no, batch_no: p.batch_no, total_smp: 0, recipients: [] };
+      batches[key].total_smp += Number(p.amount_smp);
+      batches[key].recipients.push({ id: p.id, name: names[p.user_id] || "Reader", wallet: p.wallet_address, amount_smp: Number(p.amount_smp), points: p.points });
+    }
+    const { data: now } = await admin.rpc("get_reward_board");
+    return {
+      pool_smp: Number(poolRow?.value) || 0,
+      current: now ? { cycle_no: now.cycle_no, ends_at: now.ends_at, total_points: now.total_points, readers: now.readers, started: now.started } : null,
+      cycles: cycles || [],
+      batches: Object.values(batches),
+      mint: MINTS.SMP,
+    };
+  },
+
+  /** Admin → Payouts: SMP shared per 10-day cycle. */
+  async rewards_set_pool({ user, isAdmin }, p) {
+    if (!isAdmin) throw new Refuse("Admins only", 403);
+    const pool = Math.round(Number(p.pool));
+    if (!Number.isFinite(pool) || pool <= 0 || pool > 1e12) throw new Refuse("Enter a pool amount in SMP");
+    const { data: row } = await admin.from("settings").select("key").eq("key", "reward_pool_10d").maybeSingle();
+    const { error } = row
+      ? await admin.from("settings").update({ value: String(pool) }).eq("key", "reward_pool_10d")
+      : await admin.from("settings").insert({ key: "reward_pool_10d", value: String(pool) });
+    if (error) throw new Error(error.message);
+    await logEvent({ destination_user_id: user.id, event_type: "reward_pool_set", amount_change: pool, source_currency: "SMP",
+      event_details: `reward_pool_10d:${pool}` });
+    // Cycles that ended while no pool was set can close now
+    try { await admin.rpc("close_due_reward_cycles"); } catch { /* the daily job will */ }
+    return { pool_smp: pool };
+  },
+
+  /** A co-founder sent a batch from their wallet: check every transfer on-chain, then mark it paid. */
+  async rewards_batch_confirm({ user, isAdmin }, p) {
+    if (!isAdmin) throw new Refuse("Admins only", 403);
+    const cycleNo = Number(p.cycle_no), batchNo = Number(p.batch_no);
+    const sig = String(p.signature || "");
+    if (!Number.isInteger(cycleNo) || !Number.isInteger(batchNo) || sig.length < 60) throw new Refuse("Bad request");
+    const { data: used } = await admin.from("reward_payouts").select("id").eq("tx_sig", sig).limit(1);
+    if (used?.length) throw new Refuse("That transaction was already recorded");
+
+    const { data: rows } = await admin.from("reward_payouts").select("id, user_id, wallet_address, amount_smp")
+      .eq("cycle_no", cycleNo).eq("batch_no", batchNo).eq("status", "pending");
+    if (!rows?.length) throw new Refuse("This batch is already paid");
+
+    let tx: any = null;
+    for (let i = 0; i < 6 && !tx; i++) {
+      tx = await rpc("getTransaction", [sig, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }]).catch(() => null);
+      if (!tx) await new Promise((r) => setTimeout(r, 2500));
+    }
+    if (!tx) throw new Refuse("Transaction not found yet — try Confirm again in a minute");
+    if (tx.meta?.err) throw new Refuse("That transaction failed on-chain");
+
+    // SMP received per owner = post − pre token balance for the SMP mint
+    const delta: Record<string, bigint> = {};
+    const bal = (list: any[], sign: bigint) => (list || []).forEach((b: any) => {
+      if (b.mint !== MINTS.SMP || !b.owner) return;
+      delta[b.owner] = (delta[b.owner] || 0n) + sign * BigInt(b.uiTokenAmount?.amount || "0");
+    });
+    bal(tx.meta?.postTokenBalances, 1n);
+    bal(tx.meta?.preTokenBalances, -1n);
+
+    const missing = rows.filter((r: any) => !r.wallet_address ||
+      (delta[r.wallet_address] || 0n) < BigInt(Math.floor(Number(r.amount_smp) * 1e6)));
+    if (missing.length) throw new Refuse(`${missing.length} of ${rows.length} readers in this batch didn't receive their full share in that transaction`);
+
+    const paidAt = new Date().toISOString();
+    const { error } = await admin.from("reward_payouts").update({ status: "paid", tx_sig: sig, paid_at: paidAt })
+      .in("id", rows.map((r: any) => r.id)).eq("status", "pending");
+    if (error) throw new Error(error.message);
+    const { count } = await admin.from("reward_payouts").select("id", { count: "exact", head: true }).eq("cycle_no", cycleNo).eq("status", "pending");
+    if (!count) await admin.from("reward_cycles").update({ status: "paid" }).eq("cycle_no", cycleNo);
+
+    const total = rows.reduce((a: number, r: any) => a + Number(r.amount_smp), 0);
+    await logEvent({ destination_user_id: user.id, event_type: "reward_batch_paid", amount_change: total, source_currency: "SMP",
+      event_details: `reward_cycle:${cycleNo}:batch:${batchNo}:${sig}`.slice(0, 255) });
+    for (const r of rows) {
+      await push([r.user_id], "💸 10-day reward sent",
+        `${Math.floor(Number(r.amount_smp)).toLocaleString()} SMP from the reading pool just landed in your wallet.`,
+        { type: "rewards" }, "money");
+    }
+    return { paid: rows.length, total_smp: total, cycle_paid: !count };
+  },
+
   async reward_timer_reset() {
     const { data } = await admin.from("settings").select("value").eq("key", "weekly_reward_timer").maybeSingle();
     const last = data?.value ? new Date(data.value) : new Date(0);

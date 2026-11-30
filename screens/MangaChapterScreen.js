@@ -502,18 +502,18 @@ const MangaChapterScreen = () => {
       // All manga is premium — every chapter needs a subscription, unlock,
       // or recorded payment. The first chapter still shows a page preview.
       if (userId) {
-        // Active series subscription covers every chapter + artist chat
+        // Active series subscription covers every chapter; Monthly also includes artist chat
         const { data: subs, error: subError } = await supabase
           .from('manga_subscriptions')
-          .select('expires_at')
+          .select('plan, expires_at')
           .eq('user_id', userId)
           .eq('manga_id', mangaData.id)
           .gt('expires_at', new Date().toISOString())
           .order('expires_at', { ascending: false })
-          .limit(1);
+          .limit(5);
         if (subError) console.warn('checkAccess: subscription check failed:', subError.message);
         if (subs?.length) {
-          setSubscription(subs[0]);
+          setSubscription(subs.find((x) => x.plan === 'monthly') || subs[0]);
           setIsLocked(false);
           return;
         }
@@ -660,7 +660,8 @@ const MangaChapterScreen = () => {
       }
       if (data?.error) throw new Error(data.error);
 
-      setSubscription({ expires_at: data?.expires_at });
+      // keep an existing Monthly (chat) if they also bought 21 days
+      setSubscription((prev) => (prev?.plan === 'monthly' && plan !== 'monthly' ? prev : { plan, expires_at: data?.expires_at }));
       setIsLocked(false);
       setSuccessMessage('Subscription active — happy reading!');
       setTimeout(() => setSuccessMessage(''), 5000);
@@ -1657,7 +1658,7 @@ const MangaChapterScreen = () => {
 
         <Text style={[type.label, { marginTop: space.xl, marginBottom: space.xs }]}>Subscribe to {manga?.title || 'this series'}</Text>
         <Text style={{ ...type.caption, marginBottom: space.md }}>
-          Every chapter, ad-free, plus direct chat with the artist.
+          Every chapter, ad-free. Monthly also lets you chat with the artist.
         </Text>
 
         <PlanCard
@@ -1675,7 +1676,7 @@ const MangaChapterScreen = () => {
         <PlanCard
           icon="bookmark"
           title="21 Days"
-          desc="Full access to every chapter + artist chat"
+          desc="Full access to every chapter"
           usd={3}
           days={21}
           solLabel={solPrice ? (3 / solPrice).toFixed(4) : '…'}
@@ -1726,7 +1727,7 @@ const MangaChapterScreen = () => {
           <Text style={styles.endKicker}>PREVIEW ENDED</Text>
           <Text style={styles.endTitle}>Keep reading {manga.title}</Text>
           <Text style={{ ...type.body, textAlign: 'center', marginTop: 4 }}>
-            Subscribe to unlock every chapter and chat with the artist.
+            Subscribe to unlock every chapter. Monthly also lets you chat with the artist.
           </Text>
           <View style={{ marginTop: space.lg }}>
             <PlanCard
@@ -1744,7 +1745,7 @@ const MangaChapterScreen = () => {
             <PlanCard
               icon="bookmark"
               title="21 Days"
-              desc="Every chapter + artist chat"
+              desc="Every chapter"
               usd={3}
               days={21}
               solLabel={solPrice ? (3 / solPrice).toFixed(4) : '…'}
@@ -1773,7 +1774,7 @@ const MangaChapterScreen = () => {
         </View>
       </View>
       )}
-      {subscription && mangaOwner?.wallet_address && mangaOwner.wallet_address !== activeWalletAddress ? (
+      {subscription?.plan === 'monthly' && mangaOwner?.wallet_address && mangaOwner.wallet_address !== activeWalletAddress ? (
         <Glass accent={colors.primary} style={{ marginHorizontal: space.lg, marginBottom: space.md, padding: space.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center' }}>
             <View style={[styles.earnIcon, { backgroundColor: colors.primary }]}>

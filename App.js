@@ -100,6 +100,7 @@ const LAZY_SCREENS = [
   ['WalletImport', () => require('./screens/WalletImportScreen').default],
   ['Mint', () => require('./screens/MintScreen').default],
   ['Leaderboard', () => require('./screens/LeaderboardScreen').default],
+  ['Rewards', () => require('./screens/RewardsScreen').default],
   ['Admin', () => require('./screens/AdminScreen').default],
   ['Announcements', () => require('./screens/AnnouncementsScreen').default],
   ['PrivacyPolicy', () => require('./screens/PrivacyPolicyScreen').default],
@@ -443,6 +444,8 @@ const AppContent = ({ setIsStatusBarHidden }) => {
           if (data.type === 'kaiji_challenge' && data.challengeId) navigationRef.navigate('Kaiji', { challengeId: data.challengeId });
           else if (data.type === 'kaiji_tourney' && data.tourneyId) navigationRef.navigate('Kaiji', { tourneyId: data.tourneyId });
           else if (data.type === 'kaiji') navigationRef.navigate('Kaiji');
+          else if (data.type === 'rewards') navigationRef.navigate('Rewards');
+          else if (data.type === 'admin_payouts') navigationRef.navigate('Admin', { tab: 'payouts' });
           else if (data.type === 'dm' && data.userId) navigationRef.navigate('Chat', { userId: data.userId });
           else if (data.type === 'community') navigationRef.navigate('Chat', { chatId: 'group' });
           else if (data.type === 'feed_post' && data.postId) navigationRef.navigate('Feed', { postId: data.postId });

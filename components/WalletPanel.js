@@ -199,7 +199,7 @@ const WalletPanel = ({
               )}
               <View style={styles.infoItem}>
                 <FontAwesome5 name="clock" size={16} color={colors.accent} />
-                <Text style={styles.infoLabel}>Next Reset</Text>
+                <Text style={styles.infoLabel}>Next payout</Text>
                 <Text style={styles.infoValue}>{timeLeft || 'Paused'}</Text>
               </View>
             </View>

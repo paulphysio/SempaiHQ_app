@@ -18,6 +18,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, FUNCTIONS_URL } from '../services/supabaseClient';
 import { readerAction } from '../services/readerActions';
+import { nextRewardPayout } from '../utils/rewardCycle';
 import ConnectButton, { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import WalletPanel from '../components/WalletPanel';
 import { PublicKey } from '@solana/web3.js';
@@ -377,65 +378,19 @@ const NovelsPageScreen = () => {
     filterNovels();
   }, [searchQuery, selectedTags, novels]);
 
+  // Countdown to the next 10-day reward payout (utils/rewardCycle)
   useEffect(() => {
-    const fetchCountdown = async () => {
-      const { data, error } = await supabase
-        .from('settings')
-        .select('value')
-        .eq('key', 'weekly_reward_timer')
-        .single();
-
-      if (error || !data) {
-        setTimeLeft('Unknown');
-      } else {
-        const lastResetTime = new Date(data.value);
-        const nextResetTime = getNextSundayMidnight(lastResetTime);
-        updateCountdown(nextResetTime);
-      }
+    const tick = () => {
+      const diff = nextRewardPayout().getTime() - Date.now();
+      const days = Math.floor(diff / 86400000);
+      const hours = Math.floor((diff / 3600000) % 24);
+      const minutes = Math.floor((diff / 60000) % 60);
+      const seconds = Math.floor((diff / 1000) % 60);
+      setTimeLeft(`${days}d ${hours}h ${minutes}m ${seconds}s`);
     };
-
-    const getNextSundayMidnight = (lastResetTime) => {
-      const nextSunday = new Date(lastResetTime);
-      nextSunday.setDate(lastResetTime.getDate() + ((7 - lastResetTime.getDay()) % 7 || 7));
-      nextSunday.setHours(0, 0, 0, 0);
-      return nextSunday;
-    };
-
-    const updateCountdown = (endTime) => {
-      const interval = setInterval(() => {
-        const now = new Date();
-        const timeDiff = endTime - now;
-
-        if (timeDiff <= 0) {
-          clearInterval(interval);
-          setTimeLeft('🔄 Resetting...');
-          resetTimer();
-        } else {
-          const days = Math.floor(timeDiff / (1000 * 60 * 60 * 24));
-          const hours = Math.floor((timeDiff / (1000 * 60 * 60)) % 24);
-          const minutes = Math.floor((timeDiff / (1000 * 60)) % 60);
-          const seconds = Math.floor((timeDiff / 1000) % 60);
-          setTimeLeft(`${days}d ${hours}h ${minutes}m ${seconds}s`);
-        }
-      }, 1000);
-
-      return () => clearInterval(interval);
-    };
-
-    const resetTimer = async () => {
-      // The server restarts the countdown only when it's actually due.
-      const res = await readerAction('reward_timer_reset');
-      const error = res.ok ? null : { message: res.error };
-
-      if (error) {
-        console.error('Timer reset failed:', error.message);
-        setTimeLeft('Error');
-      } else {
-        fetchCountdown();
-      }
-    };
-
-    fetchCountdown();
+    tick();
+    const interval = setInterval(tick, 1000);
+    return () => clearInterval(interval);
   }, []);
 
   const fetchAll = useCallback(async () => {

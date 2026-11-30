@@ -25,6 +25,7 @@ export const linking = {
       Profile: 'profile/:userId?',
       CreatorsProfile: 'creator/:id',
       Leaderboard: 'leaderboard',
+      Rewards: 'rewards',
       Feed: 'feed',
       Bazaar: 'bazaar',
       BazaarBook: 'bazaar/:id',
