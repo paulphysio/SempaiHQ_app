@@ -12,7 +12,8 @@ import ReaderShell, { TextSizePanel } from './reader/ReaderShell';
  * EPUB reader. Two ways to read (remembered):
  *   Pages  — swipe left/right (or tap the edges) to turn pages; swiping past the end of a chapter
  *            goes straight into the next one. Tap the middle to hide/show the bars.
- *   Scroll — the whole book scrolls top to bottom like a web page.
+ *   Scroll — like Lithium: one chapter at a time, scroll down through it; swipe left (or right)
+ *            for the next (or previous) chapter. A hint shows when you reach the end of a chapter.
  * Comfortable 16px text by default, text size (remembered), contents list, full screen.
  */
 const JSZIP_CDN = 'https://cdn.jsdelivr.net/npm/jszip@3.1.5/dist/jszip.min.js';
@@ -40,6 +41,10 @@ const buildHtml = (p) => `<!DOCTYPE html>
   #viewer.turn-prev { animation: turnPrev .32s cubic-bezier(.2,.8,.2,1); }
   @keyframes turnNext { from { transform: translateX(42px); opacity: .35; } to { transform: none; opacity: 1; } }
   @keyframes turnPrev { from { transform: translateX(-42px); opacity: .35; } to { transform: none; opacity: 1; } }
+  #hint { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 12px); opacity: 0;
+          padding: 9px 16px; border-radius: 999px; background: ${p.accent}; color: #fff;
+          font: 600 13px sans-serif; pointer-events: none; transition: opacity .25s, transform .25s; white-space: nowrap; }
+  #hint.on { opacity: .95; transform: translate(-50%, 0); }
   #status { position: absolute; top: 50%; left: 0; right: 0; transform: translateY(-50%); text-align: center;
             color: ${p.muted}; font: 14px sans-serif; pointer-events: none; }
 </style>
@@ -47,6 +52,7 @@ const buildHtml = (p) => `<!DOCTYPE html>
 <body>
 <div id="viewer"></div>
 <div id="status">Opening book…</div>
+<div id="hint">Swipe ← for the next chapter</div>
 <script>
   var book = null, rendition = null, toc = [], current = -1, chunks = [], ready = false, flow = 'pages', textPx = 16;
   function post(m) { try { window.ReactNativeWebView.postMessage(JSON.stringify(m)); } catch (e) {} }
@@ -87,10 +93,32 @@ const buildHtml = (p) => `<!DOCTYPE html>
     if (!rendition) return;
     var v = document.getElementById('viewer');
     var go = dir > 0 ? rendition.next() : rendition.prev();
+    showHint(false);
     Promise.resolve(go).then(function () {
       v.classList.remove('turn-next', 'turn-prev'); void v.offsetWidth;
       v.classList.add(dir > 0 ? 'turn-next' : 'turn-prev');
+      if (flow !== 'pages') { var c = document.querySelector('#viewer .epub-container'); if (c) c.scrollTop = 0; }
     });
+  }
+  // Scroll mode: show "swipe for the next chapter" once the reader reaches the bottom
+  var hintTimer = null;
+  function showHint(on) {
+    var h = document.getElementById('hint'); if (!h) return;
+    h.classList.toggle('on', !!on);
+    clearTimeout(hintTimer);
+    if (on) hintTimer = setTimeout(function () { h.classList.remove('on'); }, 2600);
+  }
+  function watchEnd() {
+    var c = document.querySelector('#viewer .epub-container');
+    if (!c || flow === 'pages') return;
+    var check = function () {
+      var atEnd = c.scrollTop + c.clientHeight >= c.scrollHeight - 24;
+      if (atEnd && !c._hinted) { c._hinted = true; showHint(true); }
+      if (!atEnd) c._hinted = false;
+    };
+    if (!c._watched) { c._watched = true; c.addEventListener('scroll', check, { passive: true }); }
+    c._hinted = false;
+    check();
   }
   window.nextPage = function () { turn(1); };
   window.prevPage = function () { turn(-1); };
@@ -99,10 +127,15 @@ const buildHtml = (p) => `<!DOCTYPE html>
     doc.addEventListener('touchstart', function (e) { var t = e.changedTouches[0]; x0 = t.clientX; y0 = t.clientY; t0 = Date.now(); moved = false; }, { passive: true });
     doc.addEventListener('touchmove', function () { moved = true; }, { passive: true });
     doc.addEventListener('touchend', function (e) {
-      if (flow !== 'pages') return;
       var t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0;
       var sel = win.getSelection && String(win.getSelection() || '');
       if (sel) return; // selecting text — not a page turn
+      if (flow !== 'pages') {
+        // Scroll mode: vertical = reading; a clear sideways swipe = next / previous chapter
+        if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.6) { turn(dx < 0 ? 1 : -1); return; }
+        if (!moved && Date.now() - t0 < 350 && Math.abs(dx) < 10 && Math.abs(dy) < 10) post({ type: 'tap' });
+        return;
+      }
       if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.2) { turn(dx < 0 ? 1 : -1); return; }
       if (!moved && Date.now() - t0 < 350 && Math.abs(dx) < 10 && Math.abs(dy) < 10) {
         var w = win.innerWidth || window.innerWidth;
@@ -120,8 +153,9 @@ const buildHtml = (p) => `<!DOCTYPE html>
     document.getElementById('viewer').innerHTML = '';
     rendition = flow === 'pages'
       ? book.renderTo('viewer', { width: '100%', height: '100%', flow: 'paginated', spread: 'none', manager: 'default' })
-      : book.renderTo('viewer', { width: '100%', height: '100%', flow: 'scrolled', manager: 'continuous', spread: 'none' });
+      : book.renderTo('viewer', { width: '100%', height: '100%', flow: 'scrolled-doc', manager: 'default', spread: 'none' });
     rendition.hooks.content.register(function (contents) { attachGestures(contents.document, contents.window); });
+    if (flow !== 'pages') rendition.on('rendered', function () { setTimeout(watchEnd, 60); });
     theme(textPx);
     rendition.on('relocated', onRelocated);
     return (at ? rendition.display(at).catch(function () { return rendition.display(); }) : rendition.display());
@@ -240,7 +274,7 @@ const EPUBReader = ({ file, title, onBack, onProgress, startAt = null }) => {
   const [sizeOpen, setSizeOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [textSize, setTextSize] = useState(DEFAULT_SIZE);
-  const [flow, setFlow] = useState('pages');
+  const [flow, setFlow] = useState('scroll'); // default: Lithium-style chapter scrolling
   const [pageInfo, setPageInfo] = useState(null); // { page, pages } in the current chapter
 
   const webRef = useRef(null);
@@ -248,7 +282,7 @@ const EPUBReader = ({ file, title, onBack, onProgress, startAt = null }) => {
   const pageLoadedRef = useRef(false);
   const startedRef = useRef(false);
   const sizeRef = useRef(DEFAULT_SIZE);
-  const flowRef = useRef('pages');
+  const flowRef = useRef('scroll');
   const prefsLoaded = useRef(false);
   const chaptersRef = useRef([]);
   const startRef = useRef(startAt);
@@ -357,7 +391,7 @@ const EPUBReader = ({ file, title, onBack, onProgress, startAt = null }) => {
       fullscreen={fullscreen}
       onToggleFullscreen={() => { setSizeOpen(false); setFullscreen((f) => !f); }}
       tools={[
-        { icon: flow === 'pages' ? 'swap-vertical-outline' : 'book-outline', label: flow === 'pages' ? 'Switch to scrolling' : 'Switch to pages', onPress: () => changeFlow(flow === 'pages' ? 'scroll' : 'pages') },
+        { icon: flow === 'pages' ? 'swap-vertical-outline' : 'book-outline', label: flow === 'pages' ? 'Scroll (swipe for next chapter)' : 'Switch to pages', onPress: () => changeFlow(flow === 'pages' ? 'scroll' : 'pages') },
         { icon: 'text-outline', label: 'Text size', onPress: () => setSizeOpen((o) => !o), active: sizeOpen },
         ...(chapters.length > 1 ? [{ icon: 'list-outline', label: 'Contents', onPress: () => setTocOpen(true) }] : []),
       ]}
