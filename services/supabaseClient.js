@@ -1,5 +1,5 @@
 import { createClient } from '@supabase/supabase-js';
-import { Platform } from 'react-native';
+import { Platform, AppState } from 'react-native';
 import { reportRequestFailed, reportRequestOk, setReachabilityProbe } from '../hooks/useOnline';
 
 /*
@@ -86,7 +86,9 @@ const offlineAwareFetch = async (input, init = {}) => {
   } catch (err) {
     // A caller cancelling its own request is not a connectivity problem.
     if (!timedOut && init.signal?.aborted) throw err;
-    reportRequestFailed();
+    // While another app is on screen (e.g. a wallet approving), Android may pause our network;
+    // that says nothing about the connection, so don't flip the app into offline mode for it.
+    if (Platform.OS === 'web' || AppState.currentState === 'active') reportRequestFailed();
     throw timedOut ? new TypeError('Network request failed (timeout)') : err;
   } finally {
     if (timer) clearTimeout(timer);

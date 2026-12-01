@@ -168,8 +168,9 @@ async function signBytes(w, account, message) {
 /** Link the wallet to the signed-in account (the server checks it really is theirs). */
 async function linkToAccount(address, signWithWallet) {
   // Right after sign-in the app is still creating the account row — give it a moment.
+  await whenActive(); // never talk to the server while the wallet app is still on screen
   for (let i = 0; i < 4; i++) {
-    const res = await readerAction('wallet_link_external', { address });
+    const res = await withNetworkRetry(() => readerAction('wallet_link_external', { address }));
     if (res.ok) return res;
     if (res.status === 401 && /not found/i.test(res.error || '')) { await new Promise((r) => setTimeout(r, 1500)); continue; }
     if (res.needsSignature || /needs_signature/.test(res.error || '')) break;
@@ -182,7 +183,8 @@ async function linkToAccount(address, signWithWallet) {
   const ts = Date.now();
   const message = new TextEncoder().encode(`SempaiHQ: link wallet ${address} for ${id} at ${ts}`);
   const sig = await signWithWallet(message);
-  const res = await readerAction('wallet_link_external', { address, ts, signature: bs58.encode(sig) });
+  await whenActive();
+  const res = await withNetworkRetry(() => readerAction('wallet_link_external', { address, ts, signature: bs58.encode(sig) }));
   if (!res.ok) throw new Error(res.error || 'Could not link your wallet');
   return res;
 }
@@ -235,27 +237,76 @@ export async function signInWithMobileWallet() {
     await linkToAccount(address, (msg) => signMessageWithMobileWallet(msg, address));
     return { address };
   }
-  const result = await session(async (w, account) => {
-    const wallet = {
-      publicKey: new PublicKey(account.b58),
-      signMessage: (message) => signBytes(w, account, message),
-    };
-    const { error } = await supabase.auth.signInWithWeb3({
-      chain: 'solana',
-      statement: 'Sign in to SempaiHQ to read, earn and collect.',
-      wallet,
-      options: { url: SIGN_IN_URL },
-    });
-    if (error) {
-      if (/provider.*(disabled|not enabled)|web3.*disabled/i.test(error.message || '')) {
-        throw new Error('Wallet sign-in is being switched on. Please use Google for now.');
-      }
-      throw new Error(error.message || 'Sign-in failed');
-    }
-    return { address: account.b58 };
+  // Only the wallet work happens inside the wallet session. While the wallet app is on screen,
+  // SempaiHQ is in the background and Android may cut its network ("Network request failed"),
+  // so the sign-in request goes to Supabase after we are back in the app.
+  const signed = await session(async (w, account) => {
+    const message = siwsMessage(account.b58, 'Sign in to SempaiHQ to read, earn and collect.');
+    const signature = await signBytes(w, account, new TextEncoder().encode(message));
+    return { address: account.b58, message, signature };
   });
+  await whenActive();
+  const { error } = await withNetworkRetry(() =>
+    supabase.auth.signInWithWeb3({ chain: 'solana', message: signed.message, signature: signed.signature }),
+  );
+  if (error) {
+    if (/provider.*(disabled|not enabled)|web3.*disabled/i.test(error.message || '')) {
+      throw new Error('Wallet sign-in is being switched on. Please use Google for now.');
+    }
+    throw new Error(/network request failed/i.test(error.message || '') ? NET_MSG : error.message || 'Sign-in failed');
+  }
+  const result = { address: signed.address };
   await linkToAccount(result.address, (msg) => signMessageWithMobileWallet(msg, result.address));
   return result;
+}
+
+/** The standard "Sign in with Solana" text, exactly as Supabase builds it for signMessage wallets. */
+function siwsMessage(address, statement) {
+  const url = new URL(SIGN_IN_URL);
+  return [
+    `${url.host} wants you to sign in with your Solana account:`,
+    address,
+    '',
+    statement,
+    '',
+    'Version: 1',
+    `URI: ${url.href}`,
+    `Issued At: ${new Date().toISOString()}`,
+  ].join('\n');
+}
+
+const NET_MSG = 'Lost connection while switching back from your wallet. Please try again.';
+
+/** Resolves once SempaiHQ is back in the foreground (or after a few seconds anyway). */
+function whenActive(maxMs = 8000) {
+  const { AppState } = require('react-native');
+  if (Platform.OS === 'web' || AppState.currentState === 'active') {
+    return new Promise((r) => setTimeout(r, 300)); // let the network settle after the switch
+  }
+  return new Promise((resolve) => {
+    const done = () => { clearTimeout(t); sub?.remove?.(); setTimeout(resolve, 500); };
+    const t = setTimeout(done, maxMs);
+    const sub = AppState.addEventListener('change', (s) => { if (s === 'active') done(); });
+  });
+}
+
+/** Run a network call; if it fails only because the connection blinked, try twice more. */
+async function withNetworkRetry(fn, tries = 3) {
+  let last;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const out = await fn();
+      const msg = out?.error?.message || (out?.ok === false ? out?.error : '') || '';
+      if (!/network request failed|failed to fetch|timeout/i.test(String(msg))) return out;
+      last = out;
+    } catch (e) {
+      if (!/network request failed|failed to fetch|timeout/i.test(String(e?.message))) throw e;
+      last = e;
+    }
+    await new Promise((r) => setTimeout(r, 1200 * (i + 1)));
+  }
+  if (last instanceof Error) throw new Error(NET_MSG);
+  return last;
 }
 
 /** Use the wallet for an account that is already signed in (e.g. with Google). Returns { address }. */
@@ -277,7 +328,9 @@ export async function signMessageWithMobileWallet(message, expectAddress) {
     const { p, address } = await connectBrowser(expectAddress);
     return browserSignBytes(p, address, bytes);
   }
-  return session((w, account) => signBytes(w, account, bytes), { expectAddress });
+  const sig = await session((w, account) => signBytes(w, account, bytes), { expectAddress });
+  await whenActive(); // callers send this to the server next
+  return sig;
 }
 
 /** Ask the wallet to sign (not send) one transaction. Returns the signed transaction. */
@@ -286,10 +339,12 @@ export async function signTransactionWithMobileWallet(transaction, expectAddress
     const { p } = await connectBrowser(expectAddress);
     try { return await p.signTransaction(transaction); } catch (e) { throw friendly(e); }
   }
-  return session(async (w) => {
+  const signedTx = await session(async (w) => {
     const [signed] = await w.signTransactions({ transactions: [transaction] });
     if (!(signed instanceof Transaction || signed instanceof VersionedTransaction)) throw new Error('Wallet returned an unexpected transaction');
     return signed;
   }, { expectAddress });
+  await whenActive(); // the caller broadcasts it next — wait until we're back on screen
+  return signedTx;
 }
 
