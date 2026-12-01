@@ -8,6 +8,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
 import { supabase } from '../services/supabaseClient';
+import { readImageBytes } from '../utils/imageUpload';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import { useBazaarTheme } from '../styles/BazaarStyles';
 import { BAZAAR_AUTHOR_SHARE_PCT, BAZAAR_LEND_PRICE_SMP, BAZAAR_TIERS } from '../utils/bazaar';
@@ -118,12 +119,9 @@ const UploadBookScreen = () => {
       });
       if (result.canceled || !result.assets?.[0]) return;
       const asset = result.assets[0];
-      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
       setCover({
         uri: asset.uri,
-        arrayBuffer: base64ToArrayBuffer(base64),
+        arrayBuffer: await readImageBytes(asset.uri), // works on phones and the web app
         name: `cover-${Date.now()}.jpg`,
       });
     } catch (err) {
@@ -199,12 +197,9 @@ const UploadBookScreen = () => {
       const filePath = `${user.id}/${timestamp}-${safeName}`;
 
       // Upload book file
-      const base64 = await FileSystem.readAsStringAsync(bookFile.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
       const { error: fileError } = await supabase.storage
         .from('bazaar-books')
-        .upload(filePath, base64ToArrayBuffer(base64), {
+        .upload(filePath, await readImageBytes(bookFile.uri), { // any file: phones read it, the web app fetches it
           contentType: bookFile.type === 'pdf' ? 'application/pdf' : 'application/epub+zip',
           upsert: false,
         });

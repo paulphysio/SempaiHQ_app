@@ -883,6 +883,31 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
   // co-founder signs each batch in their own wallet, then confirms it here.
 
   /** Admin → Payouts: the pool, recent cycles and the batches still to send. */
+  // ── Edit profile: is this X (Twitter) username real and not already someone else's? ──
+  // Browsers can't load x.com from the web app (cross-site rules), so the check runs here.
+  // x.com answers 200 for an existing public profile and 404 for one that doesn't exist.
+  async x_check({ user }, p) {
+    const username = String(p.username || "").trim().replace(/^@/, "");
+    if (!/^[A-Za-z0-9_]{1,15}$/.test(username)) throw new Refuse("Enter a valid X username (1–15 letters, numbers or underscores)");
+    const { data: taken } = await admin.from("users").select("id").ilike("x_account", username).neq("id", user.id).limit(1);
+    if (taken?.length) return { taken: true, username };
+    let exists: boolean | null = null;
+    try {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), 7000);
+      const r = await fetch(`https://x.com/${encodeURIComponent(username)}`, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36", Accept: "text/html" },
+        redirect: "manual",
+        signal: ctrl.signal,
+      });
+      clearTimeout(t);
+      await r.body?.cancel();
+      if (r.status === 404) exists = false;
+      else if (r.status === 200) exists = true;
+    } catch (_) { /* X unreachable — answer "couldn't check" */ }
+    return { taken: false, exists, username };
+  },
+
   // ── Admin → Kaiji: what was paid out, and anything stuck or failed ─────────
   async kaiji_admin({ isAdmin }) {
     if (!isAdmin) throw new Refuse("Admins only", 403);

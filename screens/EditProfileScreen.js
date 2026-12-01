@@ -17,9 +17,9 @@ import { useNavigation } from '@react-navigation/native';
 import { FontAwesome5 } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
-import axios from 'axios';
 import { supabase } from '../services/supabaseClient';
 import { readerAction } from '../services/readerActions';
+import { readImageBytes } from '../utils/imageUpload';
 import GoogleSignInButton from '../components/GoogleSignInButton';
 import { Connection, PublicKey } from '@solana/web3.js';
 import { getAssociatedTokenAddressSync, unpackAccount } from '@solana/spl-token';
@@ -591,42 +591,23 @@ const EditProfileScreen = () => {
     }
 
     try {
-      const { data: existingUser, error: checkError } = await supabase
-        .from('users')
-        .select('id')
-        .eq('x_account', username)
-        .neq('id', userId || '')
-        .maybeSingle();
-
-      if (existingUser) {
-        setTwitterError('Username @' + username + ' is already taken. Please choose a different username.');
-        setIsVerifying(false);
-        return;
-      }
-
-      if (checkError && checkError.code !== 'PGRST116') {
-        throw new Error(`Error checking username uniqueness: ${checkError.message}`);
-      }
-
-      const response = await axios.get(`https://x.com/${username}`, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-          Accept: 'text/html',
-        },
-        timeout: 5000,
-      });
-
-      const isValid = response.status === 200 && !response.data.includes("Sorry, that page doesn't exist!");
-      if (isValid) {
+      // Checked on our server: the web app can't load x.com itself (browsers block it), and the
+      // server also sees every account, so "already taken" is reliable.
+      const res = await readerAction('x_check', { username });
+      if (!res.ok) {
+        setTwitterError(res.status === 401 ? 'Please sign in again, then verify.' : res.error || "Couldn't check that username. Please try again.");
+      } else if (res.taken) {
+        setTwitterError(`@${username} is already linked to another SempaiHQ account.`);
+      } else if (res.exists === false) {
+        setTwitterError(`@${username} doesn't exist on X. Check the spelling and try again.`);
+      } else {
         setTwitterVerified(true);
         setXAccount(username);
-        setSuccess(`X username @${username} verified!`);
-      } else {
-        setTwitterError(`Username @${username} does not exist or is private. Ensure the account is public and try again.`);
+        setSuccess(res.exists ? `X username @${username} verified!` : `X didn't answer just now, so @${username} was saved as you typed it.`);
       }
     } catch (err) {
       console.error('X validation error:', err.message);
-      setTwitterError(`Error verifying username: ${err.message}. Please contact support.`);
+      setTwitterError("Couldn't check that username. Please try again.");
     } finally {
       setIsVerifying(false);
     }
@@ -683,19 +664,12 @@ const EditProfileScreen = () => {
       const storagePath = `profile-images/${fileName}`;
       console.log('[ProfileImage] Uploading to sempai bucket, path:', storagePath);
 
-      const base64 = await FileSystem.readAsStringAsync(file.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-      const binaryString = atob(base64);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
-      }
-      console.log('[ProfileImage] Read image as ArrayBuffer, bytes:', bytes.length);
+      const bytes = await readImageBytes(file.uri); // phones read the file; the web app fetches it
+      console.log('[ProfileImage] Read image, bytes:', bytes.byteLength);
 
       const { data: uploadData, error: uploadError } = await supabase.storage
         .from('sempai')
-        .upload(storagePath, bytes.buffer, {
+        .upload(storagePath, bytes, {
           contentType: file.mimeType,
           cacheControl: '3600',
           upsert: true,

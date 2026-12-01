@@ -97,30 +97,54 @@ function friendly(err) {
  * Open a wallet session. Re-uses the saved approval when there is one, so returning users only
  * see the wallet's confirm screen, not the "connect" prompt again.
  */
-async function session(work, { expectAddress } = {}) {
+const log = (...a) => console.log('[MWA]', ...a);
+const isCancel = (e) => e?.code === 4001 || /declin|reject|cancel|denied/i.test(String(e?.message || e));
+
+/*
+ * One wallet visit. `work` gets (wallet, account, info, auth) and does all its signing in the same
+ * visit — wallets (Solflare especially) often fail when the app reopens them right after closing.
+ *  · fresh: true  → a new approval (connect / sign-in). A saved approval belongs to whichever wallet
+ *                   made it; handing Phantom's token to Solflare makes Solflare refuse to connect.
+ *  · otherwise    → re-use the saved approval so returning users only see the confirm screen; if the
+ *                   wallet refuses it, open a new visit without it (a failed authorize usually ends
+ *                   the visit, so retrying inside it doesn't work).
+ *  · signInPayload → the wallet's own "Sign in with Solana" screen (MWA 2.0).
+ */
+async function session(work, { expectAddress, fresh = false, signInPayload } = {}) {
   if (!isMwaAvailable()) throw new Error('Wallet connect needs the latest SempaiHQ app');
   const { transact } = lib();
-  const saved = await loadMwaWallet();
-  try {
-    return await transact(async (w) => {
-      let auth;
-      try {
-        auth = await w.authorize({ chain: CHAIN, identity: IDENTITY, auth_token: saved?.authToken || undefined });
-      } catch (e) {
-        if (!saved?.authToken) throw e;
-        auth = await w.authorize({ chain: CHAIN, identity: IDENTITY }); // saved approval expired
-      }
-      const accounts = (auth.accounts || []).map((a) => ({ ...a, b58: toBase58(a.address) }));
-      const account = (expectAddress && accounts.find((a) => a.b58 === expectAddress)) || accounts[0];
-      if (!account) throw new Error('Your wallet did not share an account');
-      if (expectAddress && account.b58 !== expectAddress) {
-        throw new Error(`Switch your wallet to ${expectAddress.slice(0, 4)}…${expectAddress.slice(-4)} and try again`);
-      }
-      const info = { address: account.b58, authToken: auth.auth_token, walletName: auth.wallet_uri_base || account.label || 'Wallet' };
-      await saveMwaWallet(info);
-      return work(w, account, info);
+  const saved = fresh ? null : await loadMwaWallet();
+  let authorized = false;
+  const visit = (token) => transact(async (w) => {
+    log('authorize', { savedApproval: !!token, signIn: !!signInPayload, expect: expectAddress || null });
+    const auth = await w.authorize({
+      chain: CHAIN,
+      identity: IDENTITY,
+      ...(token ? { auth_token: token } : {}),
+      ...(signInPayload ? { sign_in_payload: signInPayload } : {}),
     });
+    authorized = true;
+    const accounts = (auth.accounts || []).map((a) => ({ ...a, b58: toBase58(a.address) }));
+    log('authorized', { wallet: auth.wallet_uri_base || null, accounts: accounts.length, signInResult: !!auth.sign_in_result });
+    const account = (expectAddress && accounts.find((a) => a.b58 === expectAddress)) || accounts[0];
+    if (!account) throw new Error('Your wallet did not share an account');
+    if (expectAddress && account.b58 !== expectAddress) {
+      throw new Error(`Switch your wallet to ${expectAddress.slice(0, 4)}…${expectAddress.slice(-4)} and try again`);
+    }
+    const info = { address: account.b58, authToken: auth.auth_token, walletName: auth.wallet_uri_base || account.label || 'Wallet' };
+    await saveMwaWallet(info);
+    return work(w, account, info, auth);
+  });
+  try {
+    try {
+      return await visit(saved?.authToken);
+    } catch (e) {
+      if (!saved?.authToken || authorized || isCancel(e)) throw e;
+      log('saved approval refused, asking again:', e?.code, e?.message);
+      return await visit(null);
+    }
   } catch (e) {
+    log('failed:', e?.code, e?.message);
     throw friendly(e);
   }
 }
@@ -240,11 +264,27 @@ export async function signInWithMobileWallet() {
   // Only the wallet work happens inside the wallet session. While the wallet app is on screen,
   // SempaiHQ is in the background and Android may cut its network ("Network request failed"),
   // so the sign-in request goes to Supabase after we are back in the app.
-  const signed = await session(async (w, account) => {
-    const message = siwsMessage(account.b58, 'Sign in to SempaiHQ to read, earn and collect.');
+  const statement = 'Sign in to SempaiHQ to read, earn and collect.';
+  const url = new URL(SIGN_IN_URL);
+  const signInPayload = { domain: url.host, uri: url.href, statement, version: '1', issuedAt: new Date().toISOString() };
+  const signed = await session(async (w, account, info, auth) => {
+    // 1) The wallet's own sign-in screen (Phantom, Solflare, Seed Vault…): it builds and signs the
+    //    standard message itself. 2) Wallets without it: sign the same message as plain text.
+    const r = auth?.sign_in_result;
+    if (r?.signed_message && r?.signature) {
+      const msg = new Uint8Array(Buffer.from(r.signed_message, 'base64'));
+      const address = r.address ? toBase58(r.address) : account.b58;
+      const sig = signatureOf(new Uint8Array(Buffer.from(r.signature, 'base64')), msg);
+      if (nacl.sign.detached.verify(msg, sig, bs58.decode(address))) {
+        log('signed in with the wallet sign-in screen');
+        return { address, message: new TextDecoder().decode(msg), signature: sig };
+      }
+      log('wallet sign-in result did not verify; signing the message instead');
+    }
+    const message = siwsMessage(account.b58, statement);
     const signature = await signBytes(w, account, new TextEncoder().encode(message));
     return { address: account.b58, message, signature };
-  });
+  }, { fresh: true, signInPayload });
   await whenActive();
   const { error } = await withNetworkRetry(() =>
     supabase.auth.signInWithWeb3({ chain: 'solana', message: signed.message, signature: signed.signature }),
@@ -316,8 +356,20 @@ export async function connectMobileWallet() {
     await linkToAccount(address, (msg) => signMessageWithMobileWallet(msg, address));
     return { address };
   }
-  const { address } = await session(async (w, account) => ({ address: account.b58 }));
-  await linkToAccount(address, (msg) => signMessageWithMobileWallet(msg, address));
+  // One wallet visit: approve + sign the link message together, then talk to the server once
+  // we're back in SempaiHQ. (Two visits in a row is what made Solflare's Connect do nothing.)
+  const { data } = await supabase.auth.getSession(); // local — no network while the wallet is open
+  const id = data?.session?.user?.id;
+  if (!id) throw new Error('Please sign in first');
+  const ts = Date.now();
+  const { address, sig } = await session(async (w, account) => {
+    const message = new TextEncoder().encode(`SempaiHQ: link wallet ${account.b58} for ${id} at ${ts}`);
+    return { address: account.b58, sig: await signBytes(w, account, message) };
+  }, { fresh: true });
+  await whenActive();
+  const res = await withNetworkRetry(() => readerAction('wallet_link_external', { address, ts, signature: bs58.encode(sig) }));
+  log('link result:', res.ok ? 'ok' : res.error);
+  if (!res.ok) throw new Error(/network request failed/i.test(res.error || '') ? NET_MSG : res.error || 'Could not link your wallet');
   return { address };
 }
 

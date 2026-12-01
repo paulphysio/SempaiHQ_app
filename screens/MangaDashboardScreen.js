@@ -10,6 +10,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 import Animated, { FadeIn, FadeInDown, FadeOut } from 'react-native-reanimated';
 import { supabase } from '../services/supabaseClient';
+import { readImageBytes } from '../utils/imageUpload';
 import { readerAction } from '../services/readerActions';
 import { notifyReaders, getTitleReaderIds, getCreatorReaderIds } from '../services/notify';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
@@ -243,12 +244,7 @@ const MangaDashboardScreen = () => {
           { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG }
         );
         // Read the file as ArrayBuffer for direct upload
-        const arrayBuffer = await FileSystem.readAsStringAsync(compressedImage.uri, { encoding: 'base64' });
-        const binaryString = atob(arrayBuffer);
-        const bytes = new Uint8Array(binaryString.length);
-        for (let i = 0; i < binaryString.length; i++) {
-          bytes[i] = binaryString.charCodeAt(i);
-        }
+        const bytes = new Uint8Array(await readImageBytes(compressedImage.uri)); // works on phones and the web app
         const file = { 
           uri: compressedImage.uri, 
           name: `cover-${Date.now()}.jpg`, 
@@ -288,12 +284,7 @@ const MangaDashboardScreen = () => {
             [{ resize: { width: 1920 } }],
             { compress: 0.85, format: ImageManipulator.SaveFormat.JPEG }
           );
-          const base64 = await FileSystem.readAsStringAsync(compressedImage.uri, { encoding: 'base64' });
-          const binaryString = atob(base64);
-          const bytes = new Uint8Array(binaryString.length);
-          for (let j = 0; j < binaryString.length; j++) {
-            bytes[j] = binaryString.charCodeAt(j);
-          }
+          const bytes = new Uint8Array(await readImageBytes(compressedImage.uri)); // works on phones and the web app
           return {
             file: { uri: compressedImage.uri, name: `page-${Date.now()}-${i}.jpg`, type: 'image/jpeg', arrayBuffer: bytes.buffer },
             url: compressedImage.uri,
