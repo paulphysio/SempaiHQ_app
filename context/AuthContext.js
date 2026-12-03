@@ -12,6 +12,10 @@ const SESSION_EXPIRY_BUFFER = 5 * 60 * 1000; // 5 minutes buffer before session 
 
 const AuthContext = createContext();
 
+// Supabase gives expires_at in SECONDS since 1970; Date wants milliseconds (reading it as ms made
+// every saved session look expired since 1970 and forced needless token refreshes).
+const expiryMs = (v) => { const x = Number(v) || 0; return x < 1e12 ? x * 1000 : x; };
+
 /** Wallet address of an account that signed in with a wallet (Seeker / Phantom), if any. */
 function web3AddressOf(authUser) {
   const ids = authUser?.identities || [];
@@ -120,7 +124,7 @@ export const AuthProvider = ({ children }) => {
       
       // Check if session is expired or about to expire
       if (session.expires_at) {
-        const expiresAt = new Date(session.expires_at).getTime();
+        const expiresAt = expiryMs(session.expires_at);
         const now = Date.now();
         
         // If expired or about to expire within buffer time, return null
@@ -187,7 +191,7 @@ export const AuthProvider = ({ children }) => {
     
     try {
       // Check if session is close to expiry
-      const expiresAt = new Date(currentSession.expires_at).getTime();
+      const expiresAt = expiryMs(currentSession.expires_at);
       const now = Date.now();
       
       // If session is valid for more than buffer time, return it
@@ -196,7 +200,9 @@ export const AuthProvider = ({ children }) => {
       }
       
       console.log('[refreshSessionIfNeeded] Refreshing session');
-      const { data, error } = await supabase.auth.refreshSession();
+      // getSession refreshes when needed, under Supabase's own lock (several tabs or a parallel
+      // auto-refresh can't spend the same one-time refresh token twice — that revoked sessions).
+      const { data, error } = await supabase.auth.getSession();
       
       if (error) {
         console.error('[refreshSessionIfNeeded] Error refreshing session:', error.message);
@@ -390,7 +396,9 @@ export const AuthProvider = ({ children }) => {
     try {
       setError(null);
       console.log('[signOut] Signing out user:', user?.id);
-      await supabase.auth.signOut();
+      // This device only. The default ("global") also ends the account's sessions on every other
+      // device — signing out on the phone was logging people out of app.sempaihq.com.
+      await supabase.auth.signOut({ scope: 'local' });
       
       // Clear all stored data on explicit sign-out
       await secureStore.deleteItemAsync(AUTH_STORAGE_KEY);

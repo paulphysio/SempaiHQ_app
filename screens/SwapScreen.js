@@ -30,6 +30,8 @@ import GelOrb from '../components/nav/GelOrb';
 import { gelAlert } from '../components/gel/GelAlert';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import JupiterSwapWebView from '../components/JupiterSwapWebView';
+import { useNavigation } from '@react-navigation/native';
+import { checkWalletAccount, HIJACKED_MESSAGE } from '../utils/walletHealth';
 import { AMETHYST_MINT_ADDRESS, SMP_MINT_ADDRESS, USDC_MINT_ADDRESS, SKR_MINT_ADDRESS, RPC_URL, SITE_API } from '../constants';
 import { AnimatedPressable, useCountUp, usePulse, useEntrance, useAnimatedVisibility, useStaggeredEntrance } from '../utils/animations';
 import { logMoneyEvent } from '../services/moneyFeed';
@@ -234,6 +236,30 @@ const SwapScreen = () => {
   const [showSendModal, setShowSendModal] = useState(false);
   const [showReceiveModal, setShowReceiveModal] = useState(false);
   const [showRampSuggestion, setShowRampSuggestion] = useState(false);
+  const [rampReason, setRampReason] = useState(''); // set when the problem is SOL for fees, not the swap amount
+  const navigation = useNavigation();
+
+  // Exactly how much SOL is missing, in plain words. Receiving a token for the first time needs a
+  // one-time ~0.00204 SOL deposit to open the account for it (Solana rent), on top of the fee.
+  const needSolMessage = async () => {
+    let sol = null;
+    let firstTime = false;
+    try {
+      const owner = new PublicKey(activeWalletAddress);
+      const [lamports, outAccounts] = await Promise.all([
+        connection.getBalance(owner),
+        coinTo === 'SOL' ? Promise.resolve({ value: [1] }) : connection.getTokenAccountsByOwner(owner, { mint: TOKEN_MINTS[coinTo] }),
+      ]);
+      sol = lamports / 1e9;
+      firstTime = !outAccounts.value.length;
+    } catch { /* fall back to the general message */ }
+    const need = firstTime ? 0.0022 : 0.0001;
+    const have = sol != null ? ` You have ${sol.toFixed(4)} SOL.` : '';
+    const add = sol != null && need > sol ? ` Add about ${Math.max(0.0001, need - sol).toFixed(4)} SOL` : ' Add a little SOL';
+    return firstTime
+      ? `This is your first ${coinTo}, so Solana needs a one-time ~0.002 SOL deposit to open your ${coinTo} account.${have}${add}, or swap at least $5 and Jupiter covers the fees.`
+      : `Solana needs a small network fee in SOL.${have}${add}, or swap at least $5 and Jupiter covers it.`;
+  };
   const [allBalances, setAllBalances] = useState({});
   const [showJupiterWebView, setShowJupiterWebView] = useState(false);
   const [jupiterSwapUrl, setJupiterSwapUrl] = useState('');
@@ -521,19 +547,42 @@ const SwapScreen = () => {
     const units = Math.round(parseFloat(amount) * 10 ** TOKEN_DECIMALS[coinFrom]);
     const orderUrl = `${ULTRA}/order?inputMint=${inputMint}&outputMint=${outputMint}&amount=${units}&taker=${activeWalletAddress}`;
     const friendly = (o) => {
-      const m = o?.errorMessage || o?.error || '';
-      if (/insufficient/i.test(m)) return `Not enough ${coinFrom} (or SOL for fees).`;
-      if (/minimum \$?5 for gasless/i.test(m)) return 'You need a little SOL for network fees (or swap at least $5).';
-      if (/no route|failed to get quotes/i.test(m)) return 'No route for this pair right now — try a different amount.';
-      return m || 'Jupiter could not price this swap.';
+      const m = String(o?.errorMessage || o?.error || '');
+      console.log('[Swap] Jupiter order refused:', JSON.stringify({ code: o?.errorCode, message: m, out: o?.outAmount, taker: activeWalletAddress }));
+      // Keep Jupiter's own words in the message so a report shows exactly what it said.
+      const said = m ? ` (Jupiter: "${m}"${o?.errorCode != null ? `, code ${o.errorCode}` : ''})` : '';
+      if (/invalid taker/i.test(m) || !activeWalletAddress) return 'Your wallet address is missing — reconnect your wallet and try again.';
+      if (/insufficient/i.test(m) || o?.errorCode === 1) return `Not enough ${coinFrom} in this wallet (or SOL for fees).${said}`;
+      if (/minimum \$?5 for gasless|top up/i.test(m) || o?.errorCode === 2 || o?.errorCode === 3) return 'NEED_SOL';
+      if (/no route|failed to get quotes|route/i.test(m)) return `No route for this pair right now — try a different amount.${said}`;
+      return m ? `Jupiter could not price this swap${said}.` : 'Jupiter did not answer. Check your connection and try again.';
     };
     setLoading(true);
     setError(null);
     let order;
     try {
       order = await (await fetch(orderUrl)).json();
-      if (!order?.outAmount) throw new Error(friendly(order));
-      if (!order.transaction) throw new Error(friendly(order));
+      if (!order?.outAmount || !order.transaction) {
+        // A wallet taken over by the "0.001 SOL + assign" scam can't send SOL or pay fees, so Jupiter
+        // can't quote it ("Failed to get quotes") — say what's really wrong.
+        if ((await checkWalletAccount(activeWalletAddress)).status === 'hijacked') {
+          setLoading(false);
+          gelAlert('This wallet is compromised', HIJACKED_MESSAGE(activeWalletAddress));
+          setError('This wallet has been compromised and can’t swap. Use a new wallet.');
+          return;
+        }
+        const why = friendly(order);
+        if (why === 'NEED_SOL') {
+          // Not a bug: below ~$5 Jupiter can't cover the fees, and the wallet doesn't have the SOL.
+          const msg = await needSolMessage();
+          setLoading(false);
+          setError(msg);
+          setRampReason(msg);
+          setShowRampSuggestion(true);
+          return;
+        }
+        throw new Error(why);
+      }
     } catch (e) {
       setLoading(false);
       setError(`Could not get a price — ${e.message}`);
@@ -961,10 +1010,10 @@ const SwapScreen = () => {
         icon="exclamation-triangle"
         tone={colors.gold}
         title="Not enough balance"
-        subtitle={`You don't have enough ${coinFrom} for this swap. Buy some with a card through Ramp?`}
+        subtitle={rampReason || `You don't have enough ${coinFrom} for this swap. Buy some with a card?`}
         actions={[
-          { label: 'Cancel', variant: 'secondary', onPress: () => setShowRampSuggestion(false) },
-          { label: 'Buy with Ramp', icon: 'credit-card', onPress: () => { setShowRampSuggestion(false); Linking.openURL('https://ramp.network'); } },
+          { label: 'Cancel', variant: 'secondary', onPress: () => { setShowRampSuggestion(false); setRampReason(''); } },
+          { label: rampReason ? 'Get SOL' : `Buy ${coinFrom}`, icon: 'credit-card', onPress: () => { setShowRampSuggestion(false); setRampReason(''); navigation.navigate('Ramp'); } },
         ]}
       />
 

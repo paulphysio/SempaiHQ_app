@@ -11,7 +11,6 @@ import { supabase } from '../services/supabaseClient';
 import { useAuth } from '../context/AuthContext';
 import { RPC_URL } from '../constants';
 import { getConnectButtonStyles } from '../styles/ConnectButtonStyles';
-import TokenClaimModal from './TokenClaimModal';
 import { Ionicons, MaterialCommunityIcons, FontAwesome5 } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { confirmWalletChange } from '../services/kaijiGuard'; // KAIJI: blocks wallet changes in a tourney, warns during a match
@@ -24,11 +23,13 @@ import {
 } from '../services/walletVault';
 import { readerAction } from '../services/readerActions';
 import {
-  isWalletAppAvailable, loadMwaWallet, forgetMwaWallet, connectMobileWallet, signInWithMobileWallet,
+  isWalletAppAvailable, isSeekerDevice, loadMwaWallet, forgetMwaWallet, connectMobileWallet, signInWithMobileWallet,
   signMessageWithMobileWallet, signTransactionWithMobileWallet,
 } from '../services/mobileWallet';
 
 import { gelAlert } from './gel/GelAlert';
+import { HIJACKED_MESSAGE } from '../utils/walletHealth';
+import { wlog, openWalletLog } from '../services/walletLog';
 import { GelModal, GelButton, GelInput, GelOption } from './gel/GelKit';
 import GelOrb from './nav/GelOrb';
 // Opens the "Secure my wallet" flow (components/wallet/SecureWalletFlow).
@@ -215,11 +216,11 @@ export const EmbeddedWalletProvider = ({ children }) => {
   const [showWalletSelection, setShowWalletSelection] = useState(false);
   const [showModal, setShowModal] = useState(false);
 
-  const { user, isLoading: authLoading } = useAuth();
+  const { user, isLoading: authLoading, signOut: authSignOut } = useAuth();
 
   // ─── Disconnect ─────────────────────────────────────────────────────────────
 
-  const disconnectWallet = useCallback(async () => {
+  const disconnectWallet = useCallback(async ({ byUser = false } = {}) => {
     try {
       console.log('[disconnectWallet] Disconnecting wallet');
       // Gracefully handle keys that may not exist yet
@@ -236,11 +237,19 @@ export const EmbeddedWalletProvider = ({ children }) => {
       setWalletType(null);
       setError(null);
       console.log('[disconnectWallet] Wallet disconnected');
+      // Accounts made by signing in with the wallet (no Google/email): the wallet IS the login,
+      // so disconnecting it signs them out too. Google accounts just lose the wallet.
+      // Only when the person tapped Disconnect — the app also disconnects on its own (wrong wallet on
+      // this device, sign-out clean-up), and that must never sign anyone out.
+      if (byUser && user && !user.isGuest && user.walletSignIn && !user.email) {
+        console.log('[disconnectWallet] Wallet-only account — signing out');
+        await authSignOut?.();
+      }
     } catch (err) {
       console.error('[disconnectWallet] Error:', err.message);
       setError('Failed to disconnect wallet: ' + err.message);
     }
-  }, []);
+  }, [user, authSignOut]);
 
   // ─── Restore wallet on mount ─────────────────────────────────────────────────
   // Runs for ALL users (authenticated or not). Authenticated users additionally
@@ -262,10 +271,19 @@ export const EmbeddedWalletProvider = ({ children }) => {
 
         const walletDataStr = await secureStoreWrapper.getItemAsync('walletData', storedUseBiometrics);
         if (!walletDataStr) {
-          const mwa = await loadMwaWallet();
+          let mwa = await loadMwaWallet();
+          if (mwa?.address && !isWalletAppAvailable()) {
+            // Wallet apps are Seeker-only now: drop an old Phantom/Solflare link — the wallet sheet
+            // then offers to create the SempaiHQ wallet (history moves to it).
+            console.log('[restoreWallet] Wallet apps are Seeker-only now — dropping the old wallet-app link');
+            await forgetMwaWallet();
+            mwa = null;
+          }
           if (mwa?.address) {
             if (user && !user.isGuest) {
               const { data: me } = await findMyUserRow(user.id, user.email);
+              // Only when the account is on record with a DIFFERENT wallet. (Right after a wallet sign-in the
+              // account has none on record yet — the link is still being made — and must keep this one.)
               if (me?.wallet_address && me.wallet_address !== mwa.address) {
                 console.log('[restoreWallet] Account uses a different wallet now, forgetting the wallet app link');
                 await forgetMwaWallet();
@@ -757,7 +775,8 @@ export const EmbeddedWalletProvider = ({ children }) => {
   const connectWalletApp = useCallback(async () => {
     // Not signed in (guest / signed out)? The wallet signs them in — no Google needed.
     if (!user || user.isGuest) {
-      const { address } = await signInWithMobileWallet();
+      const { address, compromised } = await signInWithMobileWallet();
+      if (compromised) gelAlert('This wallet is compromised', HIJACKED_MESSAGE(address));
       return address; // the account change restores this wallet (restoreWallet)
     }
     const { address } = await connectMobileWallet();
@@ -768,6 +787,24 @@ export const EmbeddedWalletProvider = ({ children }) => {
     try { await AsyncStorage.setItem('walletAddress', address); } catch (_) {}
     return address;
   }, [user]);
+
+  /*
+   * Every "Connect wallet" button opens the sheet through this. People who haven't signed in don't get
+   * wallet options — they're asked to sign in first (one place, so no screen can show a wallet button
+   * to a guest). Seeker is the exception: its built-in wallet signs you in, so guests there still get
+   * the sheet with "Continue with Seeker wallet".
+   */
+  const openWalletSheet = useCallback((visible) => {
+    const guest = !user || user.isGuest;
+    if (visible && guest && !isWalletAppAvailable()) {
+      gelAlert('Sign in first', 'Sign in to get your SempaiHQ wallet. After that you can also connect Phantom, Solflare or another wallet app.', [
+        { text: 'Not now', style: 'cancel' },
+        { text: 'Sign in', onPress: () => { authSignOut?.(); } }, // leaves guest mode → the sign-in screen
+      ]);
+      return;
+    }
+    setShowModal(visible);
+  }, [user, authSignOut]);
 
   // Signing out also drops the wallet from this device (keys, wallet-app link, the open wallet).
   const prevUserId = React.useRef(user && !user.isGuest ? user.id : null);
@@ -1009,7 +1046,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
         useBiometrics,
         setUseBiometrics,
         showModal,
-        setShowModal,
+        setShowModal: openWalletSheet,
       }}
     >
       {children}
@@ -1176,7 +1213,7 @@ const ConnectButton = ({ compact = false, label }) => {
   const walletType      = walletContext?.walletType;
   const isLoading       = walletContext?.isLoading;
   const disconnectWallet  = walletContext?.disconnectWallet;
-  const { user } = useAuth();
+  const { user, signOut: signOutFromButton } = useAuth(); // signOut leaves guest mode → sign-in screen
   const [showDropdown, setShowDropdown]           = useState(false);
   const [showReferralPrompt, setShowReferralPrompt] = useState(false);
   const [showDisconnectModal, setShowDisconnectModal] = useState(false);
@@ -1267,7 +1304,7 @@ const ConnectButton = ({ compact = false, label }) => {
             variant: 'danger',
             onPress: async () => {
               if (!(await confirmWalletChange())) return; // KAIJI guard
-              await disconnectWallet();
+              await disconnectWallet({ byUser: true });
               setShowDisconnectModal(false);
             },
           },
@@ -1285,6 +1322,8 @@ const ConnectButton = ({ compact = false, label }) => {
           onPress={() => {
             if (wallet) {
               setShowDropdown((prev) => !prev);
+            } else if ((!user || user.isGuest) && !label && !isWalletAppAvailable()) {
+              signOutFromButton?.(); // the button says "Sign In" — go straight to the sign-in screen
             } else {
               walletContext?.setShowModal?.(true);
             }
@@ -1348,7 +1387,7 @@ const WalletConnectionModal = ({ isVisible, onClose }) => {
   const createEmbeddedWallet  = walletContext?.createEmbeddedWallet;
   const retrieveEmbeddedWallet = walletContext?.retrieveEmbeddedWallet;
   const importWalletFromPrivateKey = walletContext?.importWalletFromPrivateKey;
-  const { user } = useAuth();
+  const { user, signOut: authSignOutFromSheet } = useAuth(); // signOut leaves guest mode → sign-in screen
 
   const [mode, setMode]                   = useState('menu');
   const [password, setPassword]           = useState('');
@@ -1382,7 +1421,7 @@ const WalletConnectionModal = ({ isVisible, onClose }) => {
           const hasWallet = !!userData?.wallet_address;
           setHasExistingWallet(hasWallet);
 
-          if (hasWallet && walletContext?.walletAppAvailable) {
+          if (hasWallet) { // (checked on every phone: an old wallet-app wallet must not open the password screen)
             // No backup stored with us → it's a wallet-app wallet (Seeker / Phantom): reconnect, don't ask for a password.
             const { data: rows, error: keyErr } = await supabase.rpc('get_my_wallet_key', {});
             if (!keyErr && Array.isArray(rows) && rows.length === 0) { setWalletIsApp(true); return; }
@@ -1592,6 +1631,44 @@ const WalletConnectionModal = ({ isVisible, onClose }) => {
     );
   }
 
+  // Not signed in (only reachable on Seeker — elsewhere guests are asked to sign in first):
+  // the Seeker wallet signs you in; or go to the sign-in screen for Google.
+  if (!user || user.isGuest) {
+    return (
+      <GelModal {...sheet} icon="wallet" title="Sign in to continue" subtitle="Your Seeker wallet signs you in — no password needed.">
+        <View style={{ marginTop: 8 }}>
+          <GelOption
+            icon="mobile-alt"
+            title="Continue with Seeker wallet"
+            description="Approve once in Seed Vault. Every payment is approved there too."
+            onPress={async () => {
+              onClose();
+              wlog('UI: guest "Continue with Seeker wallet" tapped');
+              await new Promise((r) => setTimeout(r, 350));
+              try {
+                await walletContext.connectWalletApp();
+                wlog('UI: signed in with Seeker wallet ✓');
+              } catch (e) {
+                wlog('UI: Seeker wallet sign-in failed ✗', { message: e?.message, code: e?.code });
+                gelAlert('Wallet sign-in failed', e?.message || 'Wallet sign-in failed', [
+                  { text: 'OK', style: 'cancel' },
+                  { text: 'View log', onPress: openWalletLog },
+                ]);
+              }
+            }}
+          />
+          <GelOption
+            icon="user-circle"
+            tone="#4285F4"
+            title="Sign in with Google"
+            description="Then connect any wallet app from here."
+            onPress={() => { onClose(); authSignOutFromSheet?.(); }}
+          />
+        </View>
+      </GelModal>
+    );
+  }
+
   return (
     <GelModal
       {...sheet}
@@ -1600,23 +1677,50 @@ const WalletConnectionModal = ({ isVisible, onClose }) => {
       subtitle="Create a new one, or bring back the one you already have."
     >
       <View style={{ marginTop: 8 }}>
+        {walletIsApp && !walletContext?.walletAppAvailable ? (
+          <View style={{ padding: 12, borderRadius: 16, marginBottom: 10, backgroundColor: 'rgba(245,158,11,0.10)', borderWidth: 1, borderColor: 'rgba(245,158,11,0.35)' }}>
+            <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 14 }}>Switch to your SempaiHQ wallet</Text>
+            <Text style={{ color: colors.textSecondary, fontSize: 13, lineHeight: 19, marginTop: 4 }}>
+              Wallet apps like Phantom now work only on Seeker phones. Tap "Create a new wallet" — your chapters,
+              purchases and points move to it. Money in your old wallet app stays there; send it to your new
+              SempaiHQ wallet address whenever you like.
+            </Text>
+          </View>
+        ) : null}
         {walletContext?.walletAppAvailable && (!hasExistingWallet || walletIsApp) && (
           <GelOption
             icon="mobile-alt"
-            title={walletIsApp ? 'Reconnect my wallet app' : 'Use my wallet app'}
-            description="Seeker's Seed Vault, Phantom or Solflare. Your key stays in that app — it asks you to approve each payment."
+            title={walletIsApp ? 'Reconnect my Seeker wallet' : 'Use my Seeker wallet'}
+            description="Seed Vault on your Seeker. Your key stays there — it asks you to approve each payment."
             onPress={async () => {
               if (!(await confirmWalletChange())) return;
               onClose(); // messages and the wallet's own window must not sit behind this sheet
+              wlog('UI: "Use my wallet app" tapped', { signedIn: !!user && !user.isGuest });
+              // let the sheet finish closing — opening the wallet mid-animation sometimes drops the hand-over
+              await new Promise((r) => setTimeout(r, 350));
               try {
                 await walletContext.connectWalletApp();
+                wlog('UI: wallet connected ✓');
                 toast.success('Wallet connected');
               } catch (e) {
-                toast.error(e?.message || 'Could not connect your wallet');
+                wlog('UI: wallet connect failed ✗', { message: e?.message, code: e?.code });
+                gelAlert("Couldn't connect your wallet", e?.message || 'Could not connect your wallet', [
+                  { text: 'OK', style: 'cancel' },
+                  { text: 'View log', onPress: openWalletLog },
+                ]);
               }
             }}
           />
         )}
+        {walletContext?.walletAppAvailable ? (
+          <GelOption
+            icon="clipboard-list"
+            tone="#64748B"
+            title="Wallet connection log"
+            description="Every step of your last wallet-app attempts — copy or share it if connecting fails."
+            onPress={() => { onClose(); openWalletLog(); }}
+          />
+        ) : null}
         <GelOption
           icon="plus"
           title="Create a new wallet"

@@ -243,8 +243,17 @@ async function checkAtaExists(mint, owner) {
 }
 
 // Main Handler
+// The welcome token claim is closed (Dec 2026): nobody can claim, whatever calls this.
+const CLAIMS_OPEN = false;
+
 Deno.serve(withCors(async (req) => {
   try {
+    if (!CLAIMS_OPEN) {
+      return new Response(JSON.stringify({ error: "The welcome token claim has ended." }), {
+        status: 410,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
     if (req.method !== "POST") {
       return new Response(JSON.stringify({
         error: "Method must be POST"

@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { View, Text, Pressable, Linking, ActivityIndicator, FlatList, Animated, StyleSheet } from 'react-native';
+import { View, Text, Pressable, Linking, ActivityIndicator, FlatList, Animated, StyleSheet, Platform } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -7,7 +7,6 @@ import { useGoogleAuth } from './GoogleAuthProvider';
 import { useSystemUi } from '../context/SystemUiContext';
 import { useAuth } from '../context/AuthContext';
 import { supabase } from '../services/supabaseClient';
-import TokenClaimModal from './TokenClaimModal';
 import GoogleSignInButton from './GoogleSignInButton';
 import { useTheme } from '../context/ThemeContext';
 import { toast } from './Toast';
@@ -17,6 +16,9 @@ import { radius, space } from '../theme/tokens';
 import { haptics } from '../utils/haptics';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { isWalletAppAvailable, isSeekerDevice, signInWithMobileWallet } from '../services/mobileWallet';
+import { HIJACKED_MESSAGE } from '../utils/walletHealth';
+import { wlog, openWalletLog } from '../services/walletLog';
+import { gelAlert } from './gel/GelAlert';
 
 // Checked once: can this device use an outside wallet (Seeker / Android wallet app / browser wallet),
 // and is this a Seeker?
@@ -54,7 +56,6 @@ const SignIn = ({ onSkip }) => {
   const { loading: googleLoading, session } = useGoogleAuth();
   const { signIn: appSignIn, skipSignIn, user, isAuthenticated } = useAuth();
   const { setIsSystemUiVisible } = useSystemUi();
-  const [showTokenModal, setShowTokenModal] = useState(false);
   const [slide, setSlide] = useState(0);
   const [skipping, setSkipping] = useState(false);
   const [walletBusy, setWalletBusy] = useState(false);
@@ -73,26 +74,10 @@ const SignIn = ({ onSkip }) => {
     return () => setIsSystemUiVisible(true);
   }, [setIsSystemUiVisible]);
 
-  const handleSuccessfulSignIn = useCallback(async () => {
-    try {
-      // Offer the welcome token claim until it's been claimed (the server
-      // records the claim in user_activity when it pays out).
-      const { data: activity, error } = await supabase
-        .from('user_activity')
-        .select('has_claimed_airdrop')
-        .eq('user_id', user?.id)
-        .maybeSingle();
-
-      if (!error && !activity?.has_claimed_airdrop) {
-        setShowTokenModal(true);
-      } else {
-        navigation.replace('Home');
-      }
-    } catch (error) {
-      console.error('Error checking user history:', error);
-      navigation.replace('Home');
-    }
-  }, [user, navigation]);
+  // Straight into the app. (The welcome token claim is closed — Dec 2026 — so no claim pop-up.)
+  const handleSuccessfulSignIn = useCallback(() => {
+    try { navigation.replace('Home'); } catch (_) { /* the stack switches to the app by itself */ }
+  }, [navigation]);
 
   useEffect(() => {
     if (isAuthenticated && user) handleSuccessfulSignIn();
@@ -116,9 +101,15 @@ const SignIn = ({ onSkip }) => {
     haptics.tap();
     setWalletBusy(true);
     try {
-      await signInWithMobileWallet();
+      wlog('UI: "Continue with Solana wallet" tapped');
+      const { address, compromised } = await signInWithMobileWallet();
+      if (compromised) gelAlert('This wallet is compromised', HIJACKED_MESSAGE(address));
     } catch (e) {
-      toast.error(e?.message || 'Wallet sign-in failed');
+      wlog('UI: wallet sign-in failed ✗', { message: e?.message, code: e?.code });
+      gelAlert('Wallet sign-in failed', e?.message || 'Wallet sign-in failed', [
+        { text: 'OK', style: 'cancel' },
+        { text: 'View log', onPress: openWalletLog },
+      ]);
     } finally {
       setWalletBusy(false);
     }
@@ -208,9 +199,9 @@ const SignIn = ({ onSkip }) => {
             </View>
           ) : (
             <>
-              {SEEKER && walletButton}
+              {/* Wallet sign-in: Seeker only (and development builds, to test with Solana Mobile's test wallet). Everyone else signs in with Google and uses the SempaiHQ wallet. */}
+              {WALLET_APP && walletButton}
               <GoogleSignInButton />
-              {!SEEKER && walletButton}
               <Pressable
                 onPress={handleSkip}
                 disabled={busy}
@@ -240,7 +231,6 @@ const SignIn = ({ onSkip }) => {
         </Animated.View>
       </View>
 
-      <TokenClaimModal visible={showTokenModal} onClose={() => setShowTokenModal(false)} />
     </BrandBackdrop>
   );
 };

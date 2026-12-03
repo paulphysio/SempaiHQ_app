@@ -85,3 +85,12 @@ supabase/migrations/
 
 # Scripts
 scripts/
+
+# Not needed to build the app (store listing files, old Kaiji copies, signing tool)
+dapp-store/
+pepk.jar
+kaiji-clean/
+kaiji-clean-new/
+kaiji-clean.zip
+kaiji_fix_tmp/
+.web-build/

@@ -12,6 +12,7 @@ import * as FileSystem from 'expo-file-system';
 import * as Network from 'expo-network';
 import { LinearGradient } from 'expo-linear-gradient';
 import ChapterEditor from '../components/editor/ChapterEditor';
+import { plainText } from '../utils/richText';
 import { draftKey, loadDraft, clearDraft, listDrafts, timeSince } from '../services/drafts';
 import { cacheSet, cacheValue } from '../services/localCache';
 import { useOnline } from '../hooks/useOnline';
@@ -860,7 +861,7 @@ const NovelDashboardScreen = () => {
         </View>
         <View style={{ flex: 1 }}>
           <Text style={ss.rowTitle} numberOfLines={1}>{item.title}</Text>
-          <Text style={ss.rowSub} numberOfLines={1}>{(item.content || '').replace(/\s+/g, ' ').slice(0, 80)}</Text>
+          <Text style={ss.rowSub} numberOfLines={1}>{plainText(item.content || '').replace(/\s+/g, ' ').slice(0, 80)}</Text>
           {advanceInfo.is_advance ? (
             <View style={[ss.badge, { backgroundColor: `rgba(${colors.goldRgb},0.16)` }]}>
               <FontAwesome5 name="star" size={8} color={colors.gold} solid />

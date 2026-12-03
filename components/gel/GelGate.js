@@ -19,10 +19,11 @@ export function GelGate({ icon = 'wallet', title, subtitle, action, onAction, ba
   const { colors } = useTheme();
   const navigation = useNavigation();
   const wallet = useContext(EmbeddedWalletContext);
-  const { user } = useAuth() || {};
+  const { user, signOut } = useAuth() || {};
   const guest = !user || user.isGuest;
   const label = action || (guest ? 'Sign in' : 'Connect wallet');
-  const open = onAction || (() => wallet?.setShowModal?.(true));
+  // Guests go straight to the sign-in screen (leaving guest mode); signed-in people open the wallet sheet.
+  const open = onAction || (() => (guest ? signOut?.() : wallet?.setShowModal?.(true)));
   return (
     <View style={[s.page, { backgroundColor: colors.bg }]}>
       {back && navigation.canGoBack() ? <GelPageHeader title={headerTitle || ''} /> : null}

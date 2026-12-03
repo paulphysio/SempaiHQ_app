@@ -7,41 +7,37 @@ import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '../../context/ThemeContext';
 import GelOrb from '../nav/GelOrb';
 import { toast } from '../Toast';
-import { radius, space } from '../../theme/tokens';
 import { saveDraft, loadDraft, loadWriterPrefs, saveWriterPrefs, timeSince } from '../../services/drafts';
-
 import { gelAlert } from '../gel/GelAlert';
+import RichPage from './RichPage';
+import { toEditorHtml, fromEditorLines, plainText, chapterBlocks, mapTextOutsideTags, isRichText } from '../../utils/richText';
+
 /*
- * Writing Studio — a full-screen, offline-first chapter editor.
+ * Writing Studio — a full-screen, offline-first chapter editor that formats like a word processor.
  *
- *  · insert at the cursor: “ ” ‘ ’ — … ✦ scene break, paste
- *  · undo / redo history
- *  · find & replace (next, replace, replace all)
- *  · tidy: smart quotes, ellipses, dashes, stray spaces, blank lines
- *  · live words / characters / paragraphs / reading time + word goal
- *  · text size, remembered
- *  · autosaves a draft to the device every ~1s — survives offline, crashes
- *    and closing the app; restored automatically next time
+ *  · what you see is what readers get: bold, italic, underline, strikethrough, superscript/subscript,
+ *    headings, quotes, alignment, bullets/numbers, text colour, highlight, text size, scene breaks
+ *  · a Word-style ribbon: tabs (Home · Paragraph · Insert · Style · Tools); the "Aa" button opens the
+ *    full ribbon with every tool labelled, so nothing is squeezed — closed, a compact bar stays handy
+ *  · undo / redo, find & replace, tidy (smart quotes, dashes, ellipses, spacing), paste, copy
+ *  · live words / paragraphs / reading time + word goal, text size remembered
+ *  · autosaves a draft to the device every ~1s — survives offline, crashes and closing the app
  *
- * Chapters are plain text (the reader turns each line into a paragraph), so
- * the tools are typography & structure aids, not markup.
+ * Stored as one paragraph per line with simple formatting tags (utils/richText) — old plain chapters
+ * open and save exactly as before until a format is used.
  */
 
-const SCENE_BREAK = '\n\n✦ ✦ ✦\n\n';
-const HISTORY_LIMIT = 120;
-const GOALS = [500, 1000, 2000, 3000, 5000];
-
-const countWords = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
-const countParagraphs = (t) => t.split('\n').filter((l) => l.trim()).length;
+const HISTORY_GOALS = [500, 1000, 2000, 3000, 5000];
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const countWords = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0);
 
-/** Smart typography + whitespace clean-up. */
+/** Smart typography + whitespace clean-up (plain chapters). */
 export const tidyText = (text) =>
   text
     .replace(/\r\n?/g, '\n')
-    .replace(/[ \t]+$/gm, '') // trailing spaces
-    .replace(/^[ \t]+/gm, '') // leading spaces
-    .replace(/[ \t]{2,}/g, ' ') // double spaces
+    .replace(/[ \t]+$/gm, '')
+    .replace(/^[ \t]+/gm, '')
+    .replace(/[ \t]{2,}/g, ' ')
     .replace(/\.{3}/g, '…')
     .replace(/ ?-{2,} ?/g, ' — ')
     .replace(/(^|[\s([{—-])"/g, '$1“')
@@ -51,7 +47,69 @@ export const tidyText = (text) =>
     .replace(/\n{3,}/g, '\n\n')
     .trim();
 
-const ToolButton = ({ icon, glyph, label, onPress, disabled, active, colors, styles }) => (
+/** Typography only (formatted chapters: applied to the words, never to the tags or the spacing around them). */
+const tidyWords = (s) =>
+  s
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/\.{3}/g, '…')
+    .replace(/ ?-{2,} ?/g, ' — ')
+    .replace(/(^|[\s([{—-])"/g, '$1“')
+    .replace(/"/g, '”')
+    .replace(/(^|[\s([{—-])'/g, '$1‘')
+    .replace(/'/g, '’');
+
+// Colours that read well on both the dark and the light reader.
+const TEXT_COLORS = [
+  { label: 'Default', value: '' },
+  { label: 'Orange', value: '#F36316' },
+  { label: 'Red', value: '#E5484D' },
+  { label: 'Pink', value: '#E54D9A' },
+  { label: 'Purple', value: '#8E5BE8' },
+  { label: 'Blue', value: '#3B82F6' },
+  { label: 'Teal', value: '#14A3A3' },
+  { label: 'Green', value: '#22A06B' },
+  { label: 'Gold', value: '#D4A017' },
+  { label: 'Grey', value: '#8A8F98' },
+];
+const HIGHLIGHTS = [
+  { label: 'None', value: '' },
+  { label: 'Yellow', value: '#FFE58A' },
+  { label: 'Green', value: '#B8F2C9' },
+  { label: 'Blue', value: '#BFDBFE' },
+  { label: 'Pink', value: '#FBCFE8' },
+  { label: 'Orange', value: '#FED7AA' },
+];
+const SIZES = [
+  { label: 'Small', value: 2 },
+  { label: 'Normal', value: 3 },
+  { label: 'Large', value: 4 },
+  { label: 'Huge', value: 5 },
+];
+const TABS = ['Home', 'Paragraph', 'Insert', 'Style', 'Tools'];
+
+/** A labelled ribbon button (icon or glyph + caption), Word-style. */
+const RibbonButton = ({ icon, glyph, glyphStyle, label, onPress, active, disabled, colors, styles }) => (
+  <Pressable
+    onPress={onPress}
+    disabled={disabled}
+    style={({ pressed }) => [
+      styles.rbtn,
+      active && { backgroundColor: colors.accentSoft, borderColor: colors.accent },
+      pressed && { transform: [{ scale: 0.94 }] },
+      disabled && { opacity: 0.35 },
+    ]}
+    accessibilityRole="button"
+    accessibilityState={{ selected: !!active, disabled: !!disabled }}
+    accessibilityLabel={label}
+  >
+    {icon ? <FontAwesome5 name={icon} size={15} color={active ? colors.accent : colors.textPrimary} solid /> : null}
+    {glyph ? <Text style={[styles.rglyph, { color: active ? colors.accent : colors.textPrimary }, glyphStyle]}>{glyph}</Text> : null}
+    <Text style={[styles.rlabel, active && { color: colors.accent }]} numberOfLines={1}>{label}</Text>
+  </Pressable>
+);
+
+/** A small round button for the compact bar. */
+const BarButton = ({ icon, glyph, glyphStyle, label, onPress, active, disabled, colors, styles }) => (
   <Pressable
     onPress={onPress}
     disabled={disabled}
@@ -66,7 +124,16 @@ const ToolButton = ({ icon, glyph, label, onPress, disabled, active, colors, sty
     accessibilityLabel={label}
   >
     {icon ? <FontAwesome5 name={icon} size={14} color={active ? colors.accent : colors.textPrimary} solid /> : null}
-    {glyph ? <Text style={[styles.toolGlyph, { color: active ? colors.accent : colors.textPrimary }]}>{glyph}</Text> : null}
+    {glyph ? <Text style={[styles.toolGlyph, { color: active ? colors.accent : colors.textPrimary }, glyphStyle]}>{glyph}</Text> : null}
+  </Pressable>
+);
+
+const Swatch = ({ color, label, onPress, colors, styles, none }) => (
+  <Pressable onPress={onPress} style={styles.swatchWrap} accessibilityRole="button" accessibilityLabel={label}>
+    <View style={[styles.swatch, { backgroundColor: none ? colors.bgCard : color, borderColor: colors.borderStrong }]}>
+      {none ? <FontAwesome5 name="ban" size={12} color={colors.textMuted} /> : null}
+    </View>
+    <Text style={styles.swatchLabel} numberOfLines={1}>{label}</Text>
   </Pressable>
 );
 
@@ -84,26 +151,28 @@ const ChapterEditor = ({
   const styles = useMemo(() => makeStyles(colors, isDark), [colors, isDark]);
 
   const [title, setTitle] = useState(initialTitle);
-  const [text, setText] = useState(initialContent);
+  const [text, setText] = useState(initialContent); // the chapter, in the stored format
   const [prefs, setPrefs] = useState({ fontSize: 17, goal: 2000 });
   const [savedAt, setSavedAt] = useState(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceWith, setReplaceWith] = useState('');
   const [goalOpen, setGoalOpen] = useState(false);
-  const [, forceTick] = useState(0); // refreshes "saved Xs ago"
-  const [canUndo, setCanUndo] = useState(false);
-  const [canRedo, setCanRedo] = useState(false);
+  const [ribbonOpen, setRibbonOpen] = useState(false);
+  const [tab, setTab] = useState('Home');
+  const [fmt, setFmt] = useState({}); // formatting at the cursor (from the page)
+  const [, forceTick] = useState(0);
 
-  const inputRef = useRef(null);
-  const selRef = useRef({ start: 0, end: 0 });
-  const undoStack = useRef([]);
-  const redoStack = useRef([]);
-  const committed = useRef(initialContent);
-  const snapTimer = useRef(null);
+  const pageRef = useRef(null);
   const saveTimer = useRef(null);
   const latest = useRef({ title: initialTitle, text: initialContent });
   latest.current = { title, text };
+  const initialHtml = useMemo(() => toEditorHtml(initialContent), [initialContent, visible]);
+
+  const loadIntoPage = useCallback((content) => {
+    setText(content);
+    pageRef.current?.setHtml(toEditorHtml(content));
+  }, []);
 
   /* ── open: reset, then offer an unsaved draft if there is one ── */
   useEffect(() => {
@@ -111,12 +180,8 @@ const ChapterEditor = ({
     let alive = true;
     setTitle(initialTitle);
     setText(initialContent);
-    committed.current = initialContent;
-    undoStack.current = [];
-    redoStack.current = [];
-    setCanUndo(false);
-    setCanRedo(false);
     setFindOpen(false);
+    setRibbonOpen(false);
     setSavedAt(null);
     loadWriterPrefs().then((p) => alive && setPrefs(p));
 
@@ -130,8 +195,7 @@ const ChapterEditor = ({
         }
         const restore = () => {
           setTitle(draft.title || initialTitle);
-          setText(draft.content || '');
-          committed.current = draft.content || '';
+          loadIntoPage(draft.content || '');
           setSavedAt(draft.updatedAt);
           toast.success(`Draft restored — saved ${timeSince(draft.updatedAt)}`);
         };
@@ -166,82 +230,11 @@ const ChapterEditor = ({
     return () => clearTimeout(saveTimer.current);
   }, [title, text, visible, draftKey, flushSave]);
 
-  useEffect(() => () => { clearTimeout(snapTimer.current); clearTimeout(saveTimer.current); }, []);
+  useEffect(() => () => clearTimeout(saveTimer.current), []);
 
-  /* ── history ── */
-  const pushHistory = useCallback((prev) => {
-    if (prev === undefined) return;
-    undoStack.current.push(prev);
-    if (undoStack.current.length > HISTORY_LIMIT) undoStack.current.shift();
-    redoStack.current = [];
-    setCanUndo(true);
-    setCanRedo(false);
-  }, []);
-
-  // Typing is committed to history after a short pause (word-sized steps).
-  const onChangeText = (t) => {
-    setText(t);
-    clearTimeout(snapTimer.current);
-    snapTimer.current = setTimeout(() => {
-      if (committed.current !== t) {
-        pushHistory(committed.current);
-        committed.current = t;
-      }
-    }, 700);
-  };
-
-  const applyEdit = useCallback((next, cursor) => {
-    clearTimeout(snapTimer.current);
-    if (committed.current !== latest.current.text) pushHistory(committed.current);
-    pushHistory(latest.current.text);
-    committed.current = next;
-    setText(next);
-    if (typeof cursor === 'number') {
-      selRef.current = { start: cursor, end: cursor };
-      setTimeout(() => inputRef.current?.setNativeProps?.({ selection: { start: cursor, end: cursor } }), 30);
-    }
-  }, [pushHistory]);
-
-  const undo = () => {
-    clearTimeout(snapTimer.current);
-    const cur = latest.current.text;
-    if (committed.current !== cur) {
-      // un-committed typing: snapshot first so redo can bring it back
-      undoStack.current.push(committed.current);
-    }
-    const prev = undoStack.current.pop();
-    if (prev === undefined) return;
-    redoStack.current.push(cur);
-    committed.current = prev;
-    setText(prev);
-    setCanUndo(undoStack.current.length > 0);
-    setCanRedo(true);
-  };
-
-  const redo = () => {
-    const next = redoStack.current.pop();
-    if (next === undefined) return;
-    undoStack.current.push(latest.current.text);
-    committed.current = next;
-    setText(next);
-    setCanUndo(true);
-    setCanRedo(redoStack.current.length > 0);
-  };
-
-  /* ── insert at cursor ── */
-  const insert = (snippet, { wrap } = {}) => {
-    const t = latest.current.text;
-    const { start, end } = selRef.current;
-    const s = Math.min(start, t.length);
-    const e = Math.min(Math.max(end, s), t.length);
-    if (wrap) {
-      const [open, close] = wrap;
-      const inner = t.slice(s, e);
-      applyEdit(t.slice(0, s) + open + inner + close + t.slice(e), s + open.length + inner.length + (inner ? close.length : 0));
-    } else {
-      applyEdit(t.slice(0, s) + snippet + t.slice(e), s + snippet.length);
-    }
-  };
+  /* ── formatting commands ── */
+  const run = (cmd, value) => pageRef.current?.run(cmd, value);
+  const insert = (snippet) => run('text', snippet);
 
   const paste = async () => {
     try {
@@ -258,7 +251,7 @@ const ChapterEditor = ({
 
   const copyAll = async () => {
     try {
-      await Clipboard.setStringAsync(latest.current.text);
+      await Clipboard.setStringAsync(plainText(latest.current.text));
       toast.success('Chapter copied');
     } catch {
       toast.error('Could not copy');
@@ -266,50 +259,34 @@ const ChapterEditor = ({
   };
 
   const tidy = () => {
-    const next = tidyText(latest.current.text);
-    if (next === latest.current.text) {
+    const cur = latest.current.text;
+    const next = isRichText(cur) ? mapTextOutsideTags(cur, tidyWords) : tidyText(cur);
+    if (next === cur) {
       toast.info('Already tidy ✨');
       return;
     }
-    applyEdit(next);
+    loadIntoPage(next);
     toast.success('Tidied — smart quotes, dashes and spacing fixed');
   };
 
   /* ── find & replace ── */
+  const plain = useMemo(() => plainText(text), [text]);
   const matches = useMemo(() => {
     if (!findQuery) return 0;
-    const m = text.match(new RegExp(escapeRe(findQuery), 'gi'));
+    const m = plain.match(new RegExp(escapeRe(findQuery), 'gi'));
     return m ? m.length : 0;
-  }, [text, findQuery]);
-
-  const findNext = () => {
-    if (!findQuery || !matches) return;
-    const t = latest.current.text.toLowerCase();
-    const q = findQuery.toLowerCase();
-    let i = t.indexOf(q, selRef.current.end);
-    if (i < 0) i = t.indexOf(q); // wrap around
-    if (i < 0) return;
-    const sel = { start: i, end: i + findQuery.length };
-    selRef.current = sel;
-    inputRef.current?.focus();
-    setTimeout(() => inputRef.current?.setNativeProps?.({ selection: sel }), 30);
-  };
-
+  }, [plain, findQuery]);
+  const findNext = () => { if (findQuery && matches) pageRef.current?.find(findQuery); };
   const replaceOne = () => {
-    const t = latest.current.text;
-    const { start, end } = selRef.current;
-    if (findQuery && t.slice(start, end).toLowerCase() === findQuery.toLowerCase()) {
-      applyEdit(t.slice(0, start) + replaceWith + t.slice(end), start + replaceWith.length);
-      setTimeout(findNext, 60);
-    } else {
-      findNext();
-    }
+    if (!findQuery || !matches) return;
+    pageRef.current?.replaceSelection(findQuery, replaceWith);
+    setTimeout(findNext, 120);
   };
-
   const replaceAll = () => {
     if (!findQuery || !matches) return;
     const n = matches;
-    applyEdit(latest.current.text.replace(new RegExp(escapeRe(findQuery), 'gi'), replaceWith));
+    const re = new RegExp(escapeRe(findQuery), 'gi');
+    loadIntoPage(mapTextOutsideTags(latest.current.text, (s) => s.replace(re, replaceWith)));
     toast.success(`Replaced ${n} match${n === 1 ? '' : 'es'}`);
   };
 
@@ -328,24 +305,102 @@ const ChapterEditor = ({
 
   /* ── close / done ── */
   const done = async () => {
-    if (!latest.current.text.trim()) {
+    if (!plainText(latest.current.text).trim()) {
       toast.error('Write something first');
       return;
     }
     await flushSave();
     onDone?.({ title: latest.current.title.trim(), content: latest.current.text.replace(/\s+$/, '') });
   };
-
   const close = async () => {
     await flushSave();
     onClose?.();
   };
 
   /* ── stats ── */
-  const words = countWords(text);
-  const paragraphs = countParagraphs(text);
+  const words = countWords(plain);
+  const paragraphs = useMemo(() => chapterBlocks(text).length, [text]);
   const minutes = Math.max(1, Math.round(words / 230));
   const goalPct = Math.min(1, prefs.goal ? words / prefs.goal : 0);
+
+  const P = { colors, styles };
+  const align = fmt.align || 'left';
+  const block = fmt.block || 'p';
+
+  const ribbon = {
+    Home: (
+      <>
+        <RibbonButton {...P} glyph="B" glyphStyle={{ fontWeight: '900' }} label="Bold" active={fmt.b} onPress={() => run('bold')} />
+        <RibbonButton {...P} glyph="I" glyphStyle={{ fontStyle: 'italic', fontWeight: '700' }} label="Italic" active={fmt.i} onPress={() => run('italic')} />
+        <RibbonButton {...P} glyph="U" glyphStyle={{ textDecorationLine: 'underline', fontWeight: '700' }} label="Underline" active={fmt.u} onPress={() => run('underline')} />
+        <RibbonButton {...P} glyph="S" glyphStyle={{ textDecorationLine: 'line-through', fontWeight: '700' }} label="Strike" active={fmt.s} onPress={() => run('strike')} />
+        <RibbonButton {...P} glyph="x²" label="Superscript" active={fmt.sup} onPress={() => run('sup')} />
+        <RibbonButton {...P} glyph="x₂" label="Subscript" active={fmt.sub} onPress={() => run('sub')} />
+        <RibbonButton {...P} icon="remove-format" label="Clear" onPress={() => run('clear')} />
+        <RibbonButton {...P} icon="undo" label="Undo" disabled={fmt.canUndo === false} onPress={() => run('undo')} />
+        <RibbonButton {...P} icon="redo" label="Redo" disabled={fmt.canRedo === false} onPress={() => run('redo')} />
+      </>
+    ),
+    Paragraph: (
+      <>
+        <RibbonButton {...P} icon="paragraph" label="Normal" active={block === 'p'} onPress={() => run('block', 'p')} />
+        <RibbonButton {...P} glyph="H" glyphStyle={{ fontWeight: '900', fontSize: 18 }} label="Heading" active={block === 'h2'} onPress={() => run('block', 'h2')} />
+        <RibbonButton {...P} glyph="H" glyphStyle={{ fontWeight: '800', fontSize: 14 }} label="Subheading" active={block === 'h3'} onPress={() => run('block', 'h3')} />
+        <RibbonButton {...P} icon="quote-left" label="Quote" active={block === 'blockquote'} onPress={() => run('block', block === 'blockquote' ? 'p' : 'blockquote')} />
+        <RibbonButton {...P} icon="align-left" label="Left" active={align === 'left'} onPress={() => run('align', 'left')} />
+        <RibbonButton {...P} icon="align-center" label="Center" active={align === 'center'} onPress={() => run('align', 'center')} />
+        <RibbonButton {...P} icon="align-right" label="Right" active={align === 'right'} onPress={() => run('align', 'right')} />
+        <RibbonButton {...P} icon="align-justify" label="Justify" active={align === 'justify'} onPress={() => run('align', 'justify')} />
+        <RibbonButton {...P} icon="list-ul" label="Bullet" onPress={() => run('bullet')} />
+        <RibbonButton {...P} icon="list-ol" label="Number" onPress={() => run('number')} />
+      </>
+    ),
+    Insert: (
+      <>
+        <RibbonButton {...P} glyph="✦" label="Scene break" onPress={() => run('sceneBreak')} />
+        <RibbonButton {...P} glyph="“" label="Open quote" onPress={() => insert('“')} />
+        <RibbonButton {...P} glyph="”" label="Close quote" onPress={() => insert('”')} />
+        <RibbonButton {...P} glyph="‘" label="Open single" onPress={() => insert('‘')} />
+        <RibbonButton {...P} glyph="’" label="Close single" onPress={() => insert('’')} />
+        <RibbonButton {...P} glyph="—" label="Em dash" onPress={() => insert('—')} />
+        <RibbonButton {...P} glyph="…" label="Ellipsis" onPress={() => insert('…')} />
+        <RibbonButton {...P} glyph="•" label="Bullet dot" onPress={() => insert('• ')} />
+        <RibbonButton {...P} icon="paste" label="Paste" onPress={paste} />
+      </>
+    ),
+    Style: (
+      <View style={{ width: '100%' }}>
+        <Text style={styles.groupLabel}>TEXT COLOUR</Text>
+        <View style={styles.swatchRow}>
+          {TEXT_COLORS.map((c) => (
+            <Swatch key={c.label} {...P} color={c.value} none={!c.value} label={c.label} onPress={() => run('color', c.value)} />
+          ))}
+        </View>
+        <Text style={styles.groupLabel}>HIGHLIGHT</Text>
+        <View style={styles.swatchRow}>
+          {HIGHLIGHTS.map((c) => (
+            <Swatch key={c.label} {...P} color={c.value} none={!c.value} label={c.label} onPress={() => run('highlight', c.value)} />
+          ))}
+        </View>
+        <Text style={styles.groupLabel}>TEXT SIZE</Text>
+        <View style={styles.ribbonGrid}>
+          {SIZES.map((z) => (
+            <RibbonButton key={z.label} {...P} glyph="A" glyphStyle={{ fontSize: 10 + z.value * 3, fontWeight: '800' }} label={z.label} onPress={() => run('size', z.value)} />
+          ))}
+        </View>
+      </View>
+    ),
+    Tools: (
+      <>
+        <RibbonButton {...P} icon="search" label="Find" active={findOpen} onPress={() => setFindOpen((v) => !v)} />
+        <RibbonButton {...P} icon="magic" label="Tidy" onPress={tidy} />
+        <RibbonButton {...P} icon="copy" label="Copy all" onPress={copyAll} />
+        <RibbonButton {...P} glyph="A−" label="View smaller" onPress={() => setFont(-1)} />
+        <RibbonButton {...P} glyph="A+" label="View larger" onPress={() => setFont(1)} />
+        <RibbonButton {...P} icon="bullseye" label="Word goal" active={goalOpen} onPress={() => setGoalOpen((v) => !v)} />
+      </>
+    ),
+  };
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={close} statusBarTranslucent>
@@ -388,32 +443,27 @@ const ChapterEditor = ({
               style={styles.titleInput}
               maxLength={150}
               returnKeyType="next"
-              onSubmitEditing={() => inputRef.current?.focus()}
+              onSubmitEditing={() => pageRef.current?.focus()}
               blurOnSubmit={false}
             />
             <View style={styles.rule} />
-            <TextInput
-              ref={inputRef}
-              value={text}
-              onChangeText={onChangeText}
-              onSelectionChange={(e) => { selRef.current = e.nativeEvent.selection; }}
-              placeholder={'Once upon a time…\n\nEach line becomes a paragraph for your readers.'}
-              placeholderTextColor={colors.textMuted}
-              selectionColor={colors.accent}
-              multiline
-              scrollEnabled
-              textAlignVertical="top"
-              autoCapitalize="sentences"
-              autoCorrect
-              spellCheck
-              style={[styles.body, { fontSize: prefs.fontSize, lineHeight: Math.round(prefs.fontSize * 1.65) }]}
-            />
+            {visible ? (
+              <RichPage
+                ref={pageRef}
+                initialHtml={initialHtml}
+                colors={colors}
+                fontSize={prefs.fontSize}
+                placeholder={'Once upon a time…\n\nUse Aa for bold, headings, colours and more — readers see exactly this.'}
+                onChange={(lines) => setText(fromEditorLines(lines))}
+                onState={setFmt}
+              />
+            ) : null}
           </View>
 
           {/* stats + goal */}
           <View style={styles.stats}>
             <Text style={styles.statText}>
-              <Text style={styles.statStrong}>{words.toLocaleString()}</Text> words · {text.length.toLocaleString()} chars · {paragraphs} ¶ · {minutes} min
+              <Text style={styles.statStrong}>{words.toLocaleString()}</Text> words · {plain.length.toLocaleString()} chars · {paragraphs} ¶ · {minutes} min
             </Text>
             <Pressable onPress={() => setGoalOpen((v) => !v)} hitSlop={8} style={styles.goal} accessibilityRole="button" accessibilityLabel={`Word goal ${prefs.goal}. Tap to change`}>
               <View style={[styles.goalTrack, { backgroundColor: colors.border }]}>
@@ -426,7 +476,7 @@ const ChapterEditor = ({
           </View>
           {goalOpen ? (
             <View style={styles.goalRow}>
-              {GOALS.map((g) => (
+              {HISTORY_GOALS.map((g) => (
                 <Pressable key={g} onPress={() => setGoal(g)} style={[styles.goalChip, prefs.goal === g && { borderColor: colors.accent, backgroundColor: colors.accentSoft }]}>
                   <Text style={[styles.goalChipText, prefs.goal === g && { color: colors.accent }]}>{g.toLocaleString()}</Text>
                 </Pressable>
@@ -480,26 +530,41 @@ const ChapterEditor = ({
             </View>
           ) : null}
 
-          {/* toolbar (rides above the keyboard) */}
+          {/* ribbon (rides above the keyboard) */}
           <View style={[styles.toolbarWrap, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={styles.toolbar}>
-              <ToolButton icon="undo" label="Undo" onPress={undo} disabled={!canUndo && committed.current === text} colors={colors} styles={styles} />
-              <ToolButton icon="redo" label="Redo" onPress={redo} disabled={!canRedo} colors={colors} styles={styles} />
-              <View style={styles.sep} />
-              <ToolButton glyph="“ ”" label="Insert double quotes" onPress={() => insert('', { wrap: ['“', '”'] })} colors={colors} styles={styles} />
-              <ToolButton glyph="‘ ’" label="Insert single quotes" onPress={() => insert('', { wrap: ['‘', '’'] })} colors={colors} styles={styles} />
-              <ToolButton glyph="—" label="Insert em dash" onPress={() => insert('—')} colors={colors} styles={styles} />
-              <ToolButton glyph="…" label="Insert ellipsis" onPress={() => insert('…')} colors={colors} styles={styles} />
-              <ToolButton glyph="✦" label="Insert scene break" onPress={() => insert(SCENE_BREAK)} colors={colors} styles={styles} />
-              <View style={styles.sep} />
-              <ToolButton icon="search" label="Find and replace" onPress={() => setFindOpen((v) => !v)} active={findOpen} colors={colors} styles={styles} />
-              <ToolButton icon="magic" label="Tidy typography and spacing" onPress={tidy} colors={colors} styles={styles} />
-              <ToolButton icon="paste" label="Paste" onPress={paste} colors={colors} styles={styles} />
-              <ToolButton icon="copy" label="Copy chapter" onPress={copyAll} colors={colors} styles={styles} />
-              <View style={styles.sep} />
-              <ToolButton glyph="A−" label="Smaller text" onPress={() => setFont(-1)} colors={colors} styles={styles} />
-              <ToolButton glyph="A+" label="Larger text" onPress={() => setFont(1)} colors={colors} styles={styles} />
-            </ScrollView>
+            {ribbonOpen ? (
+              <View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={styles.tabs}>
+                  {TABS.map((t) => (
+                    <Pressable key={t} onPress={() => setTab(t)} style={[styles.tabBtn, tab === t && styles.tabBtnOn]} accessibilityRole="tab" accessibilityState={{ selected: tab === t }}>
+                      <Text style={[styles.tabText, tab === t && { color: colors.accent }]}>{t}</Text>
+                    </Pressable>
+                  ))}
+                  <Pressable onPress={() => setRibbonOpen(false)} style={styles.tabClose} accessibilityRole="button" accessibilityLabel="Close the ribbon">
+                    <FontAwesome5 name="chevron-down" size={12} color={colors.textMuted} />
+                  </Pressable>
+                </ScrollView>
+                <ScrollView style={{ maxHeight: 230 }} keyboardShouldPersistTaps="always" contentContainerStyle={styles.ribbonGrid}>
+                  {ribbon[tab]}
+                </ScrollView>
+              </View>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="always" contentContainerStyle={styles.toolbar}>
+                <Pressable onPress={() => setRibbonOpen(true)} style={[styles.tool, styles.aaBtn]} accessibilityRole="button" accessibilityLabel="Open all formatting tools">
+                  <Text style={styles.aaText}>Aa</Text>
+                  <FontAwesome5 name="chevron-up" size={10} color="#FFFFFF" />
+                </Pressable>
+                <BarButton {...P} icon="undo" label="Undo" disabled={fmt.canUndo === false} onPress={() => run('undo')} />
+                <BarButton {...P} icon="redo" label="Redo" disabled={fmt.canRedo === false} onPress={() => run('redo')} />
+                <View style={styles.sep} />
+                <BarButton {...P} glyph="B" glyphStyle={{ fontWeight: '900' }} label="Bold" active={fmt.b} onPress={() => run('bold')} />
+                <BarButton {...P} glyph="I" glyphStyle={{ fontStyle: 'italic' }} label="Italic" active={fmt.i} onPress={() => run('italic')} />
+                <BarButton {...P} glyph="U" glyphStyle={{ textDecorationLine: 'underline' }} label="Underline" active={fmt.u} onPress={() => run('underline')} />
+                <BarButton {...P} glyph="H" label="Heading" active={block === 'h2'} onPress={() => run('block', block === 'h2' ? 'p' : 'h2')} />
+                <BarButton {...P} glyph="✦" label="Scene break" onPress={() => run('sceneBreak')} />
+                <BarButton {...P} icon="search" label="Find and replace" active={findOpen} onPress={() => setFindOpen((v) => !v)} />
+              </ScrollView>
+            )}
           </View>
         </KeyboardAvoidingView>
       </View>
@@ -526,7 +591,6 @@ const makeStyles = (c, isDark) =>
     heading: { fontSize: 11, fontWeight: '800', letterSpacing: 2, color: c.textMuted },
     titleInput: { fontFamily: 'Yoruka', fontSize: 26, color: c.textPrimary, paddingVertical: 6 },
     rule: { height: 2, width: 44, borderRadius: 1, backgroundColor: c.accent, marginTop: 4, marginBottom: 10 },
-    body: { flex: 1, color: isDark ? '#E9E7F0' : c.textPrimary, paddingTop: 0, paddingBottom: 24 },
 
     stats: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 22, paddingVertical: 8, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border },
     statText: { flex: 1, fontSize: 12, color: c.textMuted },
@@ -551,8 +615,25 @@ const makeStyles = (c, isDark) =>
     toolbarWrap: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.border, backgroundColor: c.bgElevated, paddingTop: 8 },
     toolbar: { alignItems: 'center', gap: 6, paddingHorizontal: 10 },
     tool: { minWidth: 42, height: 42, paddingHorizontal: 10, borderRadius: 21, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: c.border, backgroundColor: c.bgCard },
-    toolGlyph: { fontSize: 15, fontWeight: '800' },
+    toolGlyph: { fontSize: 16, fontWeight: '800' },
     sep: { width: 1, height: 24, backgroundColor: c.border, marginHorizontal: 2 },
+    aaBtn: { flexDirection: 'row', gap: 6, backgroundColor: c.accent, borderColor: c.accent, paddingHorizontal: 14 },
+    aaText: { color: '#FFFFFF', fontSize: 15, fontWeight: '900' },
+
+    tabs: { alignItems: 'center', gap: 4, paddingHorizontal: 10, paddingBottom: 6 },
+    tabBtn: { paddingHorizontal: 14, height: 32, borderRadius: 16, justifyContent: 'center' },
+    tabBtnOn: { backgroundColor: c.accentSoft },
+    tabText: { fontSize: 13, fontWeight: '800', color: c.textSecondary },
+    tabClose: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginLeft: 4 },
+    ribbonGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 10, paddingBottom: 4 },
+    rbtn: { width: 74, height: 62, borderRadius: 16, alignItems: 'center', justifyContent: 'center', gap: 4, borderWidth: 1, borderColor: c.border, backgroundColor: c.bgCard },
+    rglyph: { fontSize: 17, fontWeight: '800' },
+    rlabel: { fontSize: 10.5, fontWeight: '700', color: c.textSecondary },
+    groupLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 1.5, color: c.textMuted, marginTop: 4, marginBottom: 6 },
+    swatchRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 8 },
+    swatchWrap: { alignItems: 'center', width: 52 },
+    swatch: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+    swatchLabel: { fontSize: 10, color: c.textMuted, marginTop: 3 },
   });
 
 export default ChapterEditor;

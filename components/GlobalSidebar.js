@@ -296,7 +296,7 @@ const GlobalSidebar = ({ isVisible, onClose }) => {
   const disconnect = () => {
     gelAlert('Disconnect wallet?', 'You can reconnect at any time.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Disconnect', style: 'destructive', onPress: () => disconnectWallet?.() },
+      { text: 'Disconnect', style: 'destructive', onPress: () => disconnectWallet?.({ byUser: true }) },
     ]);
   };
   const confirmSignOut = () => {

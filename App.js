@@ -48,6 +48,7 @@ const WEB_DEEP_LINK_AT_START = !!(WEB_LINKS && WEB_LINKS.hasDeepLink());
 import { ToastHost, toast } from './components/Toast';
 import { GelAlertHost } from './components/gel/GelAlert';
 import OfflineBanner from './components/OfflineBanner';
+import WalletLogViewer from './components/WalletLogViewer';
 import { withScreenBoundary } from './components/ScreenBoundary';
 import WalletSecurityGate from './components/wallet/WalletSecurityGate';
 import { startHeartbeat } from './services/heartbeat';
@@ -562,6 +563,7 @@ const AppContent = ({ setIsStatusBarHidden }) => {
         ) : null}
         <ToastHost />
         <GelAlertHost />
+        <WalletLogViewer />
       </View>
     </NavigationContainer>
   );

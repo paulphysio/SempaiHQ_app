@@ -19,6 +19,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { EmbeddedWalletContext } from '../ConnectButtonEnhanced';
 import { GelGlass, GelButton, GelInput } from '../gel/GelKit';
 import { readerAction } from '../../services/readerActions';
+import { checkWalletAccounts } from '../../utils/walletHealth';
 import { toast } from '../Toast';
 import { gelAlert } from '../gel/GelAlert';
 
@@ -65,16 +66,22 @@ export default function AdminPayouts() {
     setBusy(key);
     let ready = [];
     let noAccount = [];
+    let hijacked = [];
     try {
       const withAta = b.recipients.map((r) => {
         try { return { r, ata: getAssociatedTokenAddressSync(mint, new PublicKey(r.wallet), true) }; } catch { return { r, ata: null }; }
       });
       const infos = await connection.getMultipleAccountsInfo(withAta.filter((x) => x.ata).map((x) => x.ata));
+      // Wallets taken over by the "0.001 SOL + assign" scam: don't send — hold their share
+      // (carry over) until they link a new wallet.
+      const health = await checkWalletAccounts(withAta.filter((x) => x.ata).map((x) => x.r.wallet));
       let i = 0;
       for (const x of withAta) {
         const info = x.ata ? infos[i++] : null;
-        (info ? ready : noAccount).push({ ...x.r, ata: x.ata });
+        if (x.ata && health.get(x.r.wallet) === 'hijacked') hijacked.push({ ...x.r, ata: x.ata });
+        else (info ? ready : noAccount).push({ ...x.r, ata: x.ata });
       }
+      noAccount = [...noAccount, ...hijacked];
     } catch (e) {
       setBusy(null);
       return toast.error(`Couldn't check token accounts: ${e?.message || e}`);
@@ -87,7 +94,8 @@ export default function AdminPayouts() {
       (ready.length
         ? `${ready.length} readers · ${fmt(readyTotal)} SMP from your wallet (${payer.toString().slice(0, 4)}…${payer.toString().slice(-4)}). Your wallet will ask you to approve.`
         : 'Nobody in this batch can be paid yet.')
-        + (noAccount.length ? `\n\n${noAccount.length} reader${noAccount.length === 1 ? ' has' : 's have'} no SMP token account yet — their share carries over to the next cycle.` : ''),
+        + (noAccount.length - hijacked.length ? `\n\n${noAccount.length - hijacked.length} reader${noAccount.length - hijacked.length === 1 ? ' has' : 's have'} no SMP token account yet — their share carries over to the next cycle.` : '')
+        + (hijacked.length ? `\n\n⚠️ ${hijacked.length} reader wallet${hijacked.length === 1 ? ' was' : 's were'} taken over by a scam (${hijacked.map((r) => `${r.wallet.slice(0, 4)}…${r.wallet.slice(-4)}`).join(', ')}) — not paid; their share is held for the next cycle.` : ''),
       [{ text: 'Cancel', style: 'cancel', onPress: () => resolve(false) }, { text: ready.length ? 'Sign & send' : 'Carry over', onPress: () => resolve(true) }],
     ));
     if (!ok) return;

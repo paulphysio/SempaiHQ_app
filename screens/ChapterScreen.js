@@ -34,6 +34,7 @@ import UBBadge from '../components/UBBadge';
 import AutopaySettings from '../components/AutopaySettings';
 import { CardStyleInterpolators } from '@react-navigation/stack';
 import { formatNumber } from '../utils/formatNumber';
+import { chapterBlocks, plainText } from '../utils/richText';
 import { useTheme } from '../context/ThemeContext';
 import { getChapterScreenStyles } from '../styles/ChapterScreenStyles';
 import pioneerBadge from '../assets/badges/pioneer.webp';
@@ -1620,7 +1621,7 @@ const ChapterScreen = () => {
   // Text-to-speech functions
   const readText = useCallback(async () => {
     try {
-      const text = novel?.chaptercontents?.[chapterId] || '';
+      const text = plainText(novel?.chaptercontents?.[chapterId] || ''); // words only, no formatting tags
       if (!text) return;
 
       await Tts.speak(text);
@@ -2564,13 +2565,9 @@ const ChapterScreen = () => {
   }, [inputNovelId, inputChapterId, fetchNovel]);
 
   const chapterContent = novel?.chaptercontents?.[chapterId] || '';
-  const paragraphs = useMemo(() => {
-    if (!chapterContent) return [];
-    return chapterContent
-      .split('\n')
-      .filter((line) => line.trim() !== '')
-      .map((line) => line.trim());
-  }, [chapterContent]);
+  // Formatted chapters (bold, headings, colours… from the Writing Studio) and plain ones alike.
+  const blocks = useMemo(() => chapterBlocks(chapterContent), [chapterContent]);
+  const paragraphs = useMemo(() => blocks.map((b) => b.runs.map((r) => r.text).join('')), [blocks]);
 
   /* ═════════════════════════════ reader presentation ═════════════════════════════ */
   const insets = useSafeAreaInsets();
@@ -2666,16 +2663,39 @@ const ChapterScreen = () => {
       : 'Unlock it once and it’s yours to read anytime.';
   const pSize = 18 * fontScale;
 
+  // Each block: paragraph / heading / subheading / quote, with its alignment; inside, styled runs.
+  const runStyle = (r) => {
+    const st = {};
+    if (r.b) st.fontWeight = '800';
+    if (r.i) st.fontStyle = 'italic';
+    const deco = [r.u && 'underline', r.s && 'line-through'].filter(Boolean).join(' ');
+    if (deco) st.textDecorationLine = deco;
+    if (r.color) st.color = r.color;
+    if (r.mark) { st.backgroundColor = '#FFE58A'; st.color = r.color || '#1b1b1b'; }
+    if (r.bg) { st.backgroundColor = r.bg; if (!r.color) st.color = '#1b1b1b'; }
+    if (r.size && r.size !== 1) st.fontSize = Math.round(pSize * r.size);
+    if (r.sup || r.sub) st.fontSize = Math.round((st.fontSize || pSize) * 0.68);
+    return st;
+  };
   const renderParagraphs = () =>
-    paragraphs.map((p, i) => (
-      <Text
-        key={`p-${i}`}
-        style={[rs.paragraph, { fontSize: pSize, lineHeight: Math.round(pSize * 1.7) }]}
-        selectable
-      >
-        {p}
-      </Text>
-    ));
+    blocks.map((b, i) => {
+      const size = b.type === 'h2' ? pSize * 1.45 : b.type === 'h3' ? pSize * 1.2 : pSize;
+      const base = [
+        rs.paragraph,
+        { fontSize: size, lineHeight: Math.round(size * (b.type === 'p' || b.type === 'quote' ? 1.7 : 1.3)) },
+        b.type === 'h2' || b.type === 'h3' ? rs.richHeading : null,
+        b.type === 'quote' ? rs.richQuote : null,
+        b.align !== 'left' ? { textAlign: b.align } : null,
+      ];
+      return (
+        <Text key={`p-${i}`} style={base} selectable>
+          {b.runs.map((r, j) => {
+            const st = runStyle(r);
+            return Object.keys(st).length ? <Text key={j} style={st}>{r.text}</Text> : r.text;
+          })}
+        </Text>
+      );
+    });
 
   const chapterHead = (
     <View style={rs.chapterHead}>
@@ -3589,6 +3609,8 @@ const makeReaderStyles = (c, isDark) =>
     fontGlyph: { fontWeight: '800', color: c.textSecondary },
     body: { paddingTop: space.lg },
     paragraph: { color: isDark ? '#E9E7F0' : c.textPrimary, marginBottom: 18, letterSpacing: 0.15 },
+    richHeading: { fontWeight: '800', marginTop: 8, marginBottom: 14, letterSpacing: 0 },
+    richQuote: { fontStyle: 'italic', paddingLeft: 14, borderLeftWidth: 3, borderLeftColor: c.accent, opacity: 0.92 },
 
     endMark: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: space.lg },
     endLine: { flex: 1, height: 1, backgroundColor: c.border },
