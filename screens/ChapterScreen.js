@@ -63,9 +63,9 @@ const MIN_ATA_SOL = 0.00103928;
 const MIN_USER_SOL = 0.001;
 
 // Check if writer has SMP ATA
-const checkWriterAta = async (writerWalletAddress) => {
+const checkWriterAta = async (writerWalletAddress, mintAddress = SMP_MINT_ADDRESS) => {
   try {
-    const smpMint = new PublicKey(SMP_MINT_ADDRESS);
+    const smpMint = new PublicKey(mintAddress);
     const writerATA = getAssociatedTokenAddressSync(smpMint, new PublicKey(writerWalletAddress));
     const ataInfo = await connection.getAccountInfo(writerATA);
     return ataInfo !== null;
@@ -372,7 +372,17 @@ const WRITER_SHARE_PCT = 70;
 const TREASURY_SHARE_PCT = 20;
 const BURN_SHARE_PCT = 10;
 
-async function createPaymentTransactionClient({ paymentMint, paymentAmount, userPublicKey, authorPublicKey }) {
+// Solana keeps every wallet at a minimum balance (or empty): a payment that would leave the reader
+// below it is refused — that's what showed "Not enough SOL for the network fee" while the app thought
+// it could also afford the writer's account. ~0.00089 SOL + a margin for fees.
+const PAYER_RESERVE_LAMPORTS = 890880 + 20000;
+
+/**
+ * writerAccount: 'open' — the reader opens the writer's token account (Pioneer);
+ *                'held' — the writer's share goes to the treasury, recorded for the writer;
+ *                undefined — open it only if the reader can easily afford it (older callers).
+ */
+async function createPaymentTransactionClient({ paymentMint, paymentAmount, userPublicKey, authorPublicKey, writerAccount }) {
   const [writerAmount, treasuryBase, burnShare] = splitAmountWithResidual(paymentAmount, [WRITER_SHARE_PCT, TREASURY_SHARE_PCT, BURN_SHARE_PCT]);
   const isSmp = !!paymentMint && paymentMint.toString() === SMP_MINT_ADDRESS;
   const burnAmount = isSmp ? burnShare : 0;
@@ -380,10 +390,17 @@ async function createPaymentTransactionClient({ paymentMint, paymentAmount, user
   const instructions = [];
 
   if (!paymentMint) {
-    instructions.push(
-      SystemProgram.transfer({ fromPubkey: userPublicKey, toPubkey: authorPublicKey, lamports: writerAmount }),
-      SystemProgram.transfer({ fromPubkey: userPublicKey, toPubkey: TREASURY_WALLET, lamports: treasuryAmount }),
-    );
+    // A writer's brand-new wallet with no SOL can't receive less than Solana's minimum balance —
+    // then their share goes to the treasury, recorded for them (held earnings).
+    const writerLamports = await connection.getBalance(authorPublicKey).catch(() => 0);
+    if (writerLamports + writerAmount < 890880) {
+      instructions.push(SystemProgram.transfer({ fromPubkey: userPublicKey, toPubkey: TREASURY_WALLET, lamports: writerAmount + treasuryAmount }));
+    } else {
+      instructions.push(
+        SystemProgram.transfer({ fromPubkey: userPublicKey, toPubkey: authorPublicKey, lamports: writerAmount }),
+        SystemProgram.transfer({ fromPubkey: userPublicKey, toPubkey: TREASURY_WALLET, lamports: treasuryAmount }),
+      );
+    }
   } else {
     const userAta = getAssociatedTokenAddressSync(paymentMint, userPublicKey);
     const writerAta = getAssociatedTokenAddressSync(paymentMint, authorPublicKey);
@@ -402,7 +419,7 @@ async function createPaymentTransactionClient({ paymentMint, paymentAmount, user
     const userBalance = await connection.getBalance(userPublicKey);
     const ataRentExemption = Math.ceil(0.00203928 * 1e9); // lamports per token account
     const TX_FEE_LAMPORTS = 5000;
-    let ataBudget = userBalance - TX_FEE_LAMPORTS;
+    let ataBudget = userBalance - TX_FEE_LAMPORTS - PAYER_RESERVE_LAMPORTS;
 
     let treasuryReady = !!treasuryAtaInfo;
     if (!treasuryReady && ataBudget >= ataRentExemption) {
@@ -415,10 +432,13 @@ async function createPaymentTransactionClient({ paymentMint, paymentAmount, user
     }
 
     let writerReady = !!writerAtaInfo;
-    if (!writerReady && ataBudget >= ataRentExemption) {
+    if (!writerReady && writerAccount !== 'held' && ataBudget >= ataRentExemption) {
       instructions.push(createAssociatedTokenAccountInstruction(userPublicKey, writerAta, authorPublicKey, paymentMint));
       ataBudget -= ataRentExemption;
       writerReady = true;
+    }
+    if (!writerReady && writerAccount === 'open') {
+      throw new Error("Not enough SOL to open the writer's account (about 0.003 SOL with fees). You were not charged.");
     }
 
     if (writerReady) {
@@ -1991,7 +2011,7 @@ const ChapterScreen = () => {
   useEffect(() => () => flushReadingProgress(true), [flushReadingProgress, chapterId]);
 
   const processChapterPayment = useCallback(
-    async (targetChapterId, paymentType = 'SINGLE', currency = 'SMP') => {
+    async (targetChapterId, paymentType = 'SINGLE', currency = 'SMP', opts = {}) => {
       // Prevent multiple simultaneous payments
       if (paymentInProgressRef.current) {
         if (__DEV__) console.log('[processChapterPayment] Payment already in progress, ignoring duplicate call');
@@ -2064,28 +2084,31 @@ const ChapterScreen = () => {
 
         const authorPublicKey = new PublicKey(authorData.wallet_address);
 
-        // Check if writer has SMP ATA - only for SMP payments
-        if (currency === 'SMP') {
-          const hasAta = await checkWriterAta(authorData.wallet_address);
+        // The writer has no account for this coin yet (new writer, or moved to a new wallet). Ask the
+        // reader: open it (~0.002 SOL, Pioneer badge) or pay without it (the writer's share is held by
+        // SempaiHQ for them). Asked once — the choice comes back in opts.writerAccount.
+        const tokenMintForWriter = currency === 'SMP' ? SMP_MINT_ADDRESS : currency === 'USDC' ? USDC_MINT_ADDRESS : null;
+        let writerAccount = opts.writerAccount;
+        if (tokenMintForWriter && !writerAccount && authorData.wallet_address !== activeWalletAddress) {
+          const hasAta = await checkWriterAta(authorData.wallet_address, tokenMintForWriter);
           setWriterHasAta(hasAta);
-
           if (!hasAta) {
-            // Calculate ATA funding cost
-            const smpMint = new PublicKey(SMP_MINT_ADDRESS);
-            const writerATA = getAssociatedTokenAddressSync(smpMint, authorPublicKey);
-            const rentExempt = await connection.getMinimumBalanceForRentExemption(165);
-            const fundingCost = 0.00203928; // ~0.002 SOL for ATA creation
-            setAtaFundingCost(fundingCost);
-            setWriterAtaAddress(writerATA.toBase58());
-            // Store pending payment details
-            setPendingPaymentDetails({ targetChapterId, paymentType, currency });
-            setPendingAuthorData(authorData);
-            setShowAtaFundingModal(true);
-            // Return early - user will need to confirm ATA funding before proceeding
-            setIsProcessing(false);
-            setShowPaymentAnimation(false);
-            paymentInProgressRef.current = false;
-            return false;
+            const solLamports = await connection.getBalance(activePublicKey).catch(() => 0);
+            const canOpen = solLamports >= 2039280 + 5000 + PAYER_RESERVE_LAMPORTS;
+            if (canOpen) {
+              setAtaFundingCost(0.00203928);
+              setWriterAtaAddress(getAssociatedTokenAddressSync(new PublicKey(tokenMintForWriter), authorPublicKey).toBase58());
+              setPendingPaymentDetails({ targetChapterId, paymentType, currency });
+              setPendingAuthorData(authorData);
+              setShowAtaFundingModal(true);
+              setIsProcessing(false);
+              setShowPaymentAnimation(false);
+              paymentInProgressRef.current = false;
+              return false;
+            }
+            // Can't afford to open it: pay anyway; the writer's share is held for them.
+            writerAccount = 'held';
+            toast.info("This writer's share is held by SempaiHQ for them until their account is open.");
           }
         }
 
@@ -2116,7 +2139,7 @@ const ChapterScreen = () => {
           paymentAmount,
           userPublicKey: activePublicKey,
           authorPublicKey,
-          smpMintAddress: paymentMint
+          writerAccount,
         });
 
         // Get fresh blockhash
@@ -3469,31 +3492,31 @@ const ChapterScreen = () => {
         onClose={() => setShowAtaFundingModal(false)}
         icon="user-plus"
         tone={colors.gold}
-        title="Help this writer get paid"
-        subtitle="This writer doesn't have an SMP account yet, so their share would go to the treasury. Open it for them (~0.002 SOL) and become their Pioneer."
+        title="Be this writer's Pioneer?"
+        subtitle={`This writer has no ${pendingPaymentDetails?.currency || 'SMP'} account yet (new writer, or a new wallet). Open it for them in this payment (~0.002 SOL) and earn their Pioneer badge — or pay without it and SempaiHQ holds their share for them.`}
         stackActions
         actions={[
           { label: 'Cancel', variant: 'ghost', onPress: () => setShowAtaFundingModal(false) },
           {
-            label: 'Skip — pay the treasury',
+            label: 'Pay without it',
             variant: 'secondary',
             onPress: async () => {
               setShowAtaFundingModal(false);
-              // writer share goes to the treasury
+              // the writer's share goes to the treasury, recorded for them (held earnings)
               if (pendingPaymentDetails) {
-                await processChapterPayment(pendingPaymentDetails.targetChapterId, pendingPaymentDetails.paymentType, pendingPaymentDetails.currency);
+                await processChapterPayment(pendingPaymentDetails.targetChapterId, pendingPaymentDetails.paymentType, pendingPaymentDetails.currency, { writerAccount: 'held' });
               }
             },
           },
           {
-            label: 'Open it & pay',
+            label: 'Open it & pay (Pioneer)',
             icon: 'check-circle',
             onPress: async () => {
               try {
                 setShowAtaFundingModal(false);
-                await createWriterAta(pendingAuthorData?.wallet_address, activePublicKey, signAndSendTransaction);
+                // one transaction: open the writer's account + pay the chapter
                 if (pendingPaymentDetails) {
-                  await processChapterPayment(pendingPaymentDetails.targetChapterId, pendingPaymentDetails.paymentType, pendingPaymentDetails.currency);
+                  await processChapterPayment(pendingPaymentDetails.targetChapterId, pendingPaymentDetails.paymentType, pendingPaymentDetails.currency, { writerAccount: 'open' });
                 }
               } catch (error) {
                 console.error('[ATA Funding] Error:', error);

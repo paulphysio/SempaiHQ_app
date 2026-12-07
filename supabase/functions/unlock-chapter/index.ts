@@ -164,19 +164,31 @@ async function verifyChapterPayment(opts: {
   const mint = currency === "USDC" ? USDC_MINT_ADDRESS : currency === "SMP" ? SMP_MINT_ADDRESS
     : currency === "SKR" ? SKR_MINT_ADDRESS : null;
 
+  let writerReceived = 0;
+  let platformReceived = 0;
+  let openedWriterAccount = false;
   if (currency === "SOL") {
     keys.forEach((k, i) => {
-      if (recipients.has(k)) received += (tx.meta.postBalances[i] ?? 0) - (tx.meta.preBalances[i] ?? 0);
+      if (!recipients.has(k)) return;
+      const d = (tx.meta.postBalances[i] ?? 0) - (tx.meta.preBalances[i] ?? 0);
+      received += d;
+      if (k === authorWallet) writerReceived += d; else if (k === PLATFORM_WALLET) platformReceived += d;
     });
   } else if (mint) {
     const pre = new Map<number, number>();
     for (const b of tx.meta?.preTokenBalances || []) {
       if (b.mint === mint) pre.set(b.accountIndex, Number(b.uiTokenAmount?.amount || 0));
     }
+    const writerHadAccount = (tx.meta?.preTokenBalances || []).some((b: any) => b.mint === mint && b.owner === authorWallet);
     for (const b of tx.meta?.postTokenBalances || []) {
       if (b.mint !== mint || !recipients.has(b.owner)) continue;
       decimals = b.uiTokenAmount?.decimals ?? decimals;
-      received += Number(b.uiTokenAmount?.amount || 0) - (pre.get(b.accountIndex) || 0);
+      const d = Number(b.uiTokenAmount?.amount || 0) - (pre.get(b.accountIndex) || 0);
+      received += d;
+      if (b.owner === authorWallet) {
+        writerReceived += d;
+        if (!writerHadAccount && authorWallet !== payer) openedWriterAccount = true; // this payment opened it
+      } else if (b.owner === PLATFORM_WALLET) platformReceived += d;
     }
   } else {
     throw new Error(`Invalid currency: ${currency}`);
@@ -200,7 +212,7 @@ async function verifyChapterPayment(opts: {
   } else {
     console.warn("[unlock-chapter] No live price for", currency, "- amount floor skipped");
   }
-  return { received, decimals };
+  return { received, decimals, writerReceived, platformReceived, openedWriterAccount };
 }
 
 serve(withCors(async (req) => {
@@ -377,6 +389,22 @@ serve(withCors(async (req) => {
       throw new Error(`Failed to record payment: ${error.message}`);
     }
 
+    // The writer had no account for this coin and the reader didn't open one: the writer's 70% went
+    // to the treasury. Keep it on record so it is paid out to them (admin → held earnings).
+    if (authorData.wallet_address !== walletAddress && verified.writerReceived <= 0 && verified.platformReceived > 0) {
+      // SMP: the treasury got writer 70 + treasury 20 (10 burned) → writer = 70/90 of it.
+      // Other coins: the treasury got all 100 → writer = 70%.
+      const writerShare = Math.floor(verified.platformReceived * (currency === "SMP" ? 70 / 90 : 0.7));
+      if (writerShare > 0) {
+        const { error: heldErr } = await supabaseAdmin.from("writer_held_earnings").insert({
+          author_id: novel.user_id, author_wallet: authorData.wallet_address, currency,
+          amount_raw: String(writerShare), decimals: verified.decimals, payment_signature: signature,
+          novel_id: novelId, chapter_number: parseInt(chapterId, 10), reader_wallet: walletAddress,
+        });
+        if (heldErr && heldErr.code !== "23505") console.warn("[unlock-chapter] held share not recorded:", heldErr.message);
+      }
+    }
+
     // Record unlock
     if (paymentType === "SINGLE") {
       await supabaseAdmin.from("unlocked_story_chapters").upsert({
@@ -398,24 +426,11 @@ serve(withCors(async (req) => {
       }).then(throwOnError);
     }
 
-    // Pioneer badge: grant when this is the user's first-ever payment to this writer
+    // Pioneer badge: the reader whose payment opened this writer's token account (a new writer, or one
+    // who moved to a new wallet) — they paid the ~0.002 SOL so the writer could be paid directly.
     let isPioneer = false;
     try {
-      const { data: authorNovels } = await supabaseAdmin
-        .from("novels")
-        .select("id")
-        .eq("user_id", novel.user_id);
-      const authorNovelIds = (authorNovels || []).map((n: any) => n.id);
-
-      const { data: priorPayments } = await supabaseAdmin
-        .from("chapter_payments")
-        .select("id")
-        .eq("wallet_address", walletAddress)
-        .in("novel_id", authorNovelIds)
-        .neq("transaction_id", signature)
-        .limit(1);
-
-      if (!priorPayments || priorPayments.length === 0) {
+      if (verified.openedWriterAccount) {
         // Ensure a pioneer badge definition exists
         let badgeId: string | null = null;
         const { data: existingBadge } = await supabaseAdmin
