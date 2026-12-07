@@ -1077,8 +1077,21 @@ const ChapterScreen = () => {
       if (__DEV__) console.log('[ChapterScreen] Fetching chapter:', chapter, 'parsed:', chapterNum, 'isWalletConnected:', isWalletConnected);
       
       if (chapterNum > 2 && !isWalletConnected) {
-        if (__DEV__) console.log('[ChapterScreen] Chapter beyond 2 without wallet, skipping fetch');
-        // Let the UI show the connect wallet message
+        if (__DEV__) console.log('[ChapterScreen] Chapter beyond 2 without wallet: loading titles only');
+        // Load the novel WITHOUT chapter text so the screen knows the chapter exists and shows the
+        // connect / unlock panel. (Loading nothing showed "Chapter not found" — e.g. for anyone opening
+        // a shared link before their wallet had connected.)
+        const { data: meta } = await supabase
+          .from('novels')
+          .select('id, title, chaptertitles, advance_chapters, user_id')
+          .eq('id', id)
+          .maybeSingle();
+        if (meta) {
+          setNovel({ ...meta, chaptercontents: {} });
+          setAdvanceInfo(
+            meta.advance_chapters?.find((c) => c.index === parseInt(chapter)) || { is_advance: false, free_release_date: null },
+          );
+        }
         setLoading(false);
         return;
       }
@@ -1157,7 +1170,7 @@ const ChapterScreen = () => {
     } finally {
       setLoading(false);
     }
-  }, [userId, isOnline]);
+  }, [userId, isOnline, isWalletConnected]); // isWalletConnected: reload the full chapter once the wallet connects
 
   const handleSaveAuthorNote = async () => {
     try {
@@ -2650,7 +2663,10 @@ const ChapterScreen = () => {
     );
   }
 
-  if (!novel || !novel.chaptercontents?.[chapterId]) {
+  // "Not found" only when the chapter really doesn't exist — a chapter whose text isn't loaded yet
+  // because it's locked / the wallet isn't connected still exists and gets the unlock panel below.
+  const chapterExists = !!novel && (novel.chaptercontents?.[chapterId] || novel.chaptertitles?.[chapterId] != null);
+  if (!novel || !chapterExists) {
     return (
       <Page>
         <View style={rs.center}>

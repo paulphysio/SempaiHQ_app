@@ -1011,6 +1011,89 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
   },
 
   /** A co-founder sent a batch from their wallet: check every transfer on-chain, then mark it paid. */
+  // ── Admin → Held: writers' shares that went to the treasury (no account for the coin yet) ──
+  // One group per writer + coin, with the writer's CURRENT wallet (they may have moved since).
+  async held_earnings_admin({ isAdmin }) {
+    if (!isAdmin) throw new Refuse("Admins only", 403);
+    const { data: rows, error } = await admin.from("writer_held_earnings")
+      .select("id, author_id, currency, amount_raw, decimals, created_at")
+      .eq("status", "held").order("created_at", { ascending: true }).limit(5000);
+    if (error) throw new Error(error.message);
+    const ids = [...new Set((rows || []).map((r: any) => r.author_id))];
+    const { data: authors } = ids.length
+      ? await admin.from("users").select("id, name, image, wallet_address").in("id", ids)
+      : { data: [] as any[] };
+    const byId = new Map((authors || []).map((a: any) => [a.id, a]));
+    const groups = new Map<string, any>();
+    for (const r of rows || []) {
+      const key = `${r.author_id}:${r.currency}`;
+      const a = byId.get(r.author_id) || {};
+      const g = groups.get(key) || {
+        key, author_id: r.author_id, name: a.name || "Writer", image: a.image || null, wallet: a.wallet_address || null,
+        currency: r.currency, decimals: r.decimals, mint: MINTS[r.currency] || null, amount_raw: 0n, count: 0, ids: [] as string[], since: r.created_at,
+      };
+      g.amount_raw += BigInt(String(r.amount_raw).split(".")[0]);
+      g.count += 1;
+      g.ids.push(r.id);
+      groups.set(key, g);
+    }
+    return {
+      groups: [...groups.values()].map((g) => ({ ...g, amount_raw: g.amount_raw.toString() }))
+        .sort((x, y) => (x.since < y.since ? -1 : 1)),
+    };
+  },
+
+  // Mark a writer's held earnings paid — only after the transaction is checked on-chain: the writer's
+  // current wallet received at least the full amount of that coin.
+  async held_earnings_confirm({ user, isAdmin }, p) {
+    if (!isAdmin) throw new Refuse("Admins only", 403);
+    const authorId = String(p.author_id || "");
+    const currency = String(p.currency || "");
+    const sig = String(p.signature || "");
+    if (!authorId || !MINTS[currency] || sig.length < 60) throw new Refuse("Bad request");
+    const { data: used } = await admin.from("writer_held_earnings").select("id").eq("paid_signature", sig).limit(1);
+    if (used?.length) throw new Refuse("That transaction was already recorded");
+    const { data: rows } = await admin.from("writer_held_earnings").select("id, amount_raw")
+      .eq("author_id", authorId).eq("currency", currency).eq("status", "held");
+    if (!rows?.length) throw new Refuse("Nothing held for this writer in that coin");
+    const { data: author } = await admin.from("users").select("wallet_address").eq("id", authorId).maybeSingle();
+    const to = author?.wallet_address;
+    if (!to) throw new Refuse("This writer has no wallet yet");
+    const due = rows.reduce((a: bigint, r: any) => a + BigInt(String(r.amount_raw).split(".")[0]), 0n);
+
+    let tx: any = null;
+    for (let i = 0; i < 6 && !tx; i++) {
+      tx = await rpc("getTransaction", [sig, { encoding: "jsonParsed", commitment: "confirmed", maxSupportedTransactionVersion: 0 }]).catch(() => null);
+      if (!tx) await new Promise((r) => setTimeout(r, 2500));
+    }
+    if (!tx) throw new Refuse("Transaction not found yet — try Confirm again in a minute");
+    if (tx.meta?.err) throw new Refuse("That transaction failed on-chain");
+
+    let got = 0n;
+    if (currency === "SOL") {
+      const keys: string[] = (tx.transaction?.message?.accountKeys || []).map((k: any) => (typeof k === "string" ? k : k.pubkey));
+      const i = keys.indexOf(to);
+      if (i >= 0) got = BigInt((tx.meta.postBalances[i] ?? 0) - (tx.meta.preBalances[i] ?? 0));
+    } else {
+      const mint = MINTS[currency];
+      const sum = (list: any[]) => (list || []).filter((b: any) => b.mint === mint && b.owner === to)
+        .reduce((a: bigint, b: any) => a + BigInt(b.uiTokenAmount?.amount || "0"), 0n);
+      got = sum(tx.meta?.postTokenBalances) - sum(tx.meta?.preTokenBalances);
+    }
+    if (got < due) throw new Refuse(`The writer received ${got} but is owed ${due} (base units) in that transaction`);
+
+    const paidAt = new Date().toISOString();
+    const { error } = await admin.from("writer_held_earnings")
+      .update({ status: "paid", paid_signature: sig, paid_at: paidAt })
+      .in("id", rows.map((r: any) => r.id)).eq("status", "held");
+    if (error) throw new Error(error.message);
+    await logEvent({ destination_user_id: authorId, event_type: "held_earnings_paid", amount_change: Number(due), source_currency: currency,
+      event_details: `held_earnings:${rows.length}:${sig}`.slice(0, 255), wallet_address: to });
+    await push([authorId], "💸 Your held earnings arrived",
+      "Readers' payments that were waiting for your account just landed in your wallet.", { type: "wallet" }, "money");
+    return { paid: rows.length, amount_raw: due.toString(), by: user.id };
+  },
+
   async rewards_batch_confirm({ user, isAdmin }, p) {
     if (!isAdmin) throw new Refuse("Admins only", 403);
     const cycleNo = Number(p.cycle_no), batchNo = Number(p.batch_no);
