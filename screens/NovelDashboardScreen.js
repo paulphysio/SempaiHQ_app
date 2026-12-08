@@ -19,6 +19,7 @@ import { useOnline } from '../hooks/useOnline';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Picker } from '@react-native-picker/picker';
 import { supabase } from '../services/supabaseClient';
+import { fetchAllChapterTexts } from '../services/chapterText';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import ConnectButton from '../components/ConnectButton';
 import { useTheme } from '../context/ThemeContext';
@@ -231,17 +232,35 @@ const NovelDashboardScreen = () => {
     }
   };
 
+  // Each manuscript's chapters, from the chapter-text server function (author / admin only).
+  // A novel whose text didn't load is marked textMissing and can't be opened for editing.
+  const withChapterTexts = async (novels) => {
+    const toArray = (c) => (Array.isArray(c) ? c : Object.keys(c || {}).filter((k) => /^\d+$/.test(k))
+      .reduce((a, k) => { a[Number(k)] = c[k]; return a; }, []));
+    const out = [];
+    for (let i = 0; i < novels.length; i += 6) {
+      const part = novels.slice(i, i + 6);
+      const res = await Promise.all(part.map((n) => fetchAllChapterTexts(n.id)));
+      part.forEach((n, j) => out.push(res[j].ok
+        ? { ...n, chaptercontents: toArray(res[j].contents) }
+        : { ...n, chaptercontents: null, textMissing: true }));
+    }
+    return out;
+  };
+
   const fetchNovels = async () => {
     if (!currentUserId) return;
     const listKey = `studio:novels:${currentUserId}:${isSuperuser ? 'all' : 'mine'}`;
     try {
-      let query = supabase.from('novels').select('*, viewers_count, tags');
+      // No chapter text in this query (the public can't read it); the author's text comes from chapter-text.
+      let query = supabase.from('novels').select('id, title, image, summary, chaptertitles, user_id, advance_chapters, tags, viewers_count, is_visible, show_in_home, featured, status, spotlight_rank');
       if (!isSuperuser) query = query.eq('user_id', currentUserId);
 
-      const { data, error } = await query;
+      const { data: rows, error } = await query;
       if (error) throw new Error(error.message);
-      setNovelsList(data || []);
-      cacheSet(listKey, data || []);
+      const data = await withChapterTexts(rows || []);
+      setNovelsList(data);
+      cacheSet(listKey, data);
       setOffline(false);
     } catch (err) {
       const remembered = await cacheValue(listKey);
@@ -278,7 +297,7 @@ const NovelDashboardScreen = () => {
         toast.info("That draft's manuscript isn't on this phone yet — connect once to load it.");
         return;
       }
-      handleEditNovel(novel);
+      if (handleEditNovel(novel) === false) return;
       // Set the chapter from the manuscript itself (same update batch, so it
       // wins over the reset inside handleEditNovel).
       const titles = Array.isArray(novel.chaptertitles) ? novel.chaptertitles : [];
@@ -541,7 +560,12 @@ const NovelDashboardScreen = () => {
   const handleEditNovel = (novel) => {
     if (novel.user_id !== currentUserId && !isSuperuser) {
       toast.error('You can only edit your own novels unless you are a superuser.');
-      return;
+      return false;
+    }
+    // Never open a manuscript without its chapters: saving it would replace them with nothing.
+    if (novel.textMissing || !Array.isArray(novel.chaptercontents)) {
+      toast.error("Couldn't load this novel's chapters. Check your connection and open the Studio again.");
+      return false;
     }
     const nextChapterTitles = Array.isArray(novel.chaptertitles) ? novel.chaptertitles : [];
     const nextChapterContents = Array.isArray(novel.chaptercontents) ? novel.chaptercontents : [];
@@ -629,6 +653,11 @@ const NovelDashboardScreen = () => {
           });
         if (uploadError) throw new Error(`Image upload failed: ${uploadError.message}`);
         imageUrl = supabase.storage.from('covers').getPublicUrl(fileName).data.publicUrl;
+      }
+
+      // A manuscript opened without its chapters must never be saved (it would erase them).
+      if (selectedNovel && (selectedNovel.textMissing || !Array.isArray(selectedNovel.chaptercontents))) {
+        throw new Error("This novel's chapters didn't load, so it can't be saved. Reopen the Studio and try again.");
       }
 
       const novelData = {
@@ -819,7 +848,7 @@ const NovelDashboardScreen = () => {
   };
 
   const openManuscript = (novel) => {
-    handleEditNovel(novel);
+    if (handleEditNovel(novel) === false) return;
     setTimeout(scrollToEditor, 60);
   };
 

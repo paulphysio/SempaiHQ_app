@@ -344,6 +344,9 @@ verify_jwt = false
 [functions.benefactor-payment]
 verify_jwt = false
 
+[functions.chapter-text]
+verify_jwt = false
+
 [functions.claim-pioneer-badge]
 verify_jwt = false
 

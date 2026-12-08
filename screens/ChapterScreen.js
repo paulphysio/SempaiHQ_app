@@ -10,6 +10,7 @@ import * as Network from 'expo-network';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase, FUNCTIONS_URL, chapterUsdCost } from '../services/supabaseClient';
 import { getNovelForOffline, isErrorNetworkError } from '../services/offlineCache';
+import { fetchChapterTexts, chapterKeysOf } from '../services/chapterText';
 import { safeFetch } from '../utils/urlValidation';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import { Connection, PublicKey, Transaction, SystemProgram } from '@solana/web3.js';
@@ -1071,50 +1072,41 @@ const ChapterScreen = () => {
         }
       }
 
-      // Online - fetch from network
-      // For chapters beyond 2 without wallet, don't fetch content - show connect wallet instead
-      const chapterNum = parseInt(chapter, 10);
-      if (__DEV__) console.log('[ChapterScreen] Fetching chapter:', chapter, 'parsed:', chapterNum, 'isWalletConnected:', isWalletConnected);
-      
-      if (chapterNum > 2 && !isWalletConnected) {
-        if (__DEV__) console.log('[ChapterScreen] Chapter beyond 2 without wallet: loading titles only');
-        // Load the novel WITHOUT chapter text so the screen knows the chapter exists and shows the
-        // connect / unlock panel. (Loading nothing showed "Chapter not found" — e.g. for anyone opening
-        // a shared link before their wallet had connected.)
-        const { data: meta } = await supabase
-          .from('novels')
-          .select('id, title, chaptertitles, advance_chapters, user_id')
-          .eq('id', id)
-          .maybeSingle();
-        if (meta) {
-          setNovel({ ...meta, chaptercontents: {} });
-          setAdvanceInfo(
-            meta.advance_chapters?.find((c) => c.index === parseInt(chapter)) || { is_advance: false, free_release_date: null },
-          );
-        }
-        setLoading(false);
-        return;
-      }
-
+      // Online: the novel's details (no chapter text — the public can't read that column), then
+      // this chapter's text from the chapter-text server function, which only returns it if this
+      // reader may open it. Locked chapters come back without text and get the unlock panel.
       let { data, error } = await supabase
         .from('novels')
-        .select('id, title, chaptertitles, chaptercontents, advance_chapters, user_id')
+        .select('id, title, chaptertitles, advance_chapters, user_id')
         .eq('id', id)
         .single();
 
-      const isNetworkError = isErrorNetworkError(error);
-      // failed to fetch from network, try cache
-      if(isNetworkError){
-        if (__DEV__) console.log(`[ChapterScreen] could not load novel ${id} from network, trying from cache`);
-        const cachedData = await getNovelForOffline(id, userId || 'guest');
-        if (cachedData) {
-          data = cachedData.novel;
-          if (__DEV__) console.log(`[ChapterScreen] novel ${id} loaded successfully from cache`);
+      let isNetworkError = isErrorNetworkError(error);
+      if (!isNetworkError && error && error.code !== 'PGRST116') throw new Error(error.message);
+      if (data && !isNetworkError) {
+        const t = await fetchChapterTexts(id, [chapter]);
+        if (t.ok) {
+          data = { ...data, chaptercontents: t.contents, chapter_keys: t.chapters || undefined };
+          if (t.chapters && !t.chapters.includes(String(chapter))) data = null; // no such chapter
+        } else if (t.network) {
+          isNetworkError = true;
+        } else {
+          data = { ...data, chaptercontents: {} };
         }
       }
-      else if (error) throw new Error(error.message);
+      // failed to fetch from network, try cache
+      if (isNetworkError) {
+        if (__DEV__) console.log(`[ChapterScreen] could not load novel ${id} from network, trying from cache`);
+        const cachedData = await getNovelForOffline(id, userId || 'guest');
+        if (cachedData?.novel?.chaptercontents?.[String(chapter)]) {
+          data = cachedData.novel;
+          if (__DEV__) console.log(`[ChapterScreen] novel ${id} loaded successfully from cache`);
+        } else if (!data) {
+          throw new Error(cachedData ? 'Chapter not available offline' : 'Chapter not found');
+        }
+      }
 
-      if (!data || !data.chaptercontents?.[chapter]) {
+      if (!data) {
         // If offline, check if chapter is in cached .smp file
         if (isOnline === false) {
           const cachedData = await getNovelForOffline(id, userId || 'guest');
@@ -1887,7 +1879,7 @@ const ChapterScreen = () => {
           .single();
         if (error && error.code !== 'PGRST116') throw new Error(error.message);
         if (data && (!data.expires_at || new Date(data.expires_at) > new Date())) {
-          const totalChapters = Object.keys(novelData.chaptercontents || {}).length;
+          const totalChapters = chapterKeysOf(novelData).length || Infinity;
           if (data.chapter_unlocked_till === -1 || (data.chapter_unlocked_till >= chapterNum && chapterNum <= totalChapters)) {
             setIsLocked(false);
             setCanUnlockNextThree(true);
@@ -1906,7 +1898,7 @@ const ChapterScreen = () => {
           .single();
         if (error && error.code !== 'PGRST116') throw new Error(error.message);
         if (data && (!data.expires_at || new Date(data.expires_at) > new Date())) {
-          const totalChapters = Object.keys(novelData.chaptercontents || {}).length;
+          const totalChapters = chapterKeysOf(novelData).length || Infinity;
           if (data.chapter_unlocked_till === -1 || (data.chapter_unlocked_till >= chapterNum && chapterNum <= totalChapters)) {
             setIsLocked(false);
             setCanUnlockNextThree(true);
@@ -1936,6 +1928,37 @@ const ChapterScreen = () => {
     if (loading) return false;
     return !isLocked;
   }, [isWalletConnected, isUnlockedViaSubscription, isLocked, chapterId, loading]);
+
+  // The chapter just became readable (paid, ad, subscription…) but its text wasn't sent with the
+  // page because it was locked then: ask the server for it now. 'locked' = the server hasn't seen
+  // the unlock yet (e.g. a payment still being saved) — the reader can retry.
+  const [textStatus, setTextStatus] = useState('idle'); // idle | loading | locked | error
+  const [textRetry, setTextRetry] = useState(0);
+  const textTriedRef = useRef('');
+  const hasChapterText = novel?.chaptercontents?.[chapterId] != null;
+  useEffect(() => {
+    if (!novel?.id || chapterId == null || !shouldShowContent || isOnline !== true || hasChapterText) return;
+    const key = `${novel.id}:${chapterId}:${userId || ''}:${activeWalletAddress || ''}:${textRetry}`;
+    if (textTriedRef.current === key) return;
+    textTriedRef.current = key;
+    const forNovel = novel.id;
+    let alive = true;
+    let done = false;
+    setTextStatus('loading');
+    fetchChapterTexts(forNovel, [chapterId]).then((t) => {
+      done = true;
+      if (!alive) return;
+      if (t.contents?.[chapterId] != null) {
+        setNovel((n) => (n && n.id === forNovel
+          ? { ...n, chaptercontents: { ...(n.chaptercontents || {}), ...t.contents }, chapter_keys: t.chapters || n.chapter_keys }
+          : n));
+        setTextStatus('idle');
+      } else {
+        setTextStatus(t.ok ? 'locked' : 'error');
+      }
+    });
+    return () => { alive = false; if (!done) textTriedRef.current = ''; }; // interrupted: allow another try
+  }, [novel?.id, chapterId, shouldShowContent, isOnline, hasChapterText, userId, activeWalletAddress, textRetry]);
 
   // Reading progress ("continue reading"): remember the last chapter + scroll
   // position per novel so the user can resume where they left off.
@@ -2665,7 +2688,7 @@ const ChapterScreen = () => {
 
   // "Not found" only when the chapter really doesn't exist — a chapter whose text isn't loaded yet
   // because it's locked / the wallet isn't connected still exists and gets the unlock panel below.
-  const chapterExists = !!novel && (novel.chaptercontents?.[chapterId] || novel.chaptertitles?.[chapterId] != null);
+  const chapterExists = !!novel && (novel.chaptercontents?.[chapterId] != null || chapterKeysOf(novel).includes(String(chapterId)));
   if (!novel || !chapterExists) {
     return (
       <Page>
@@ -2688,7 +2711,7 @@ const ChapterScreen = () => {
 
   const chapterNumber = parseInt(chapterId, 10) + 1;
   const chapterTitle = novel.chaptertitles?.[chapterId] || `Chapter ${chapterNumber}`;
-  const chapterKeys = Object.keys(novel.chaptercontents || {});
+  const chapterKeys = chapterKeysOf(novel);
   const currentIndex = chapterKeys.findIndex((key) => String(key) === String(chapterId));
   const prevChapter = currentIndex > 0 ? chapterKeys[currentIndex - 1] : null;
   const nextChapter = currentIndex >= 0 && currentIndex < chapterKeys.length - 1 ? chapterKeys[currentIndex + 1] : null;
@@ -2716,8 +2739,33 @@ const ChapterScreen = () => {
     if (r.sup || r.sub) st.fontSize = Math.round((st.fontSize || pSize) * 0.68);
     return st;
   };
-  const renderParagraphs = () =>
-    blocks.map((b, i) => {
+  const renderParagraphs = () => {
+    if (!hasChapterText && !offlineMode) {
+      // Unlocked, text on its way (or the server hasn't seen the unlock yet).
+      const waiting = textStatus === 'loading' || textStatus === 'idle';
+      return (
+        <View style={{ alignItems: 'center', paddingVertical: 40, gap: 14 }}>
+          {waiting ? <ActivityIndicator color={colors.textMuted} /> : null}
+          <Text style={[rs.metaText, { textAlign: 'center', fontSize: 14 }]}>
+            {waiting
+              ? 'Loading chapter…'
+              : textStatus === 'locked'
+                ? 'Your unlock is still being confirmed. This usually takes a few seconds.'
+                : 'Couldn’t load this chapter. Check your connection.'}
+          </Text>
+          {waiting ? null : (
+            <TouchableOpacity
+              onPress={() => setTextRetry((n) => n + 1)}
+              style={[rs.metaChip, { paddingHorizontal: 18, paddingVertical: 9 }]}
+              accessibilityRole="button"
+            >
+              <Text style={[rs.metaText, { fontSize: 14 }]}>Try again</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      );
+    }
+    return blocks.map((b, i) => {
       const size = b.type === 'h2' ? pSize * 1.45 : b.type === 'h3' ? pSize * 1.2 : pSize;
       const base = [
         rs.paragraph,
@@ -2735,6 +2783,7 @@ const ChapterScreen = () => {
         </Text>
       );
     });
+  };
 
   const chapterHead = (
     <View style={rs.chapterHead}>

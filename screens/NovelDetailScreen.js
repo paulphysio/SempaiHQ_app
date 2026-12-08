@@ -7,6 +7,7 @@ import { cacheGet, cacheSet, cacheValue } from '../services/localCache';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from '../services/supabaseClient';
 import { deleteNovelForOffline, getNovelForOffline, isErrorNetworkError, isNovelSavedOffline, saveNovelForOffline } from '../services/offlineCache';
+import { fetchChapterTexts } from '../services/chapterText';
 import GoogleSignInButton from '../components/GoogleSignInButton';
 import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import NovelCommentSection from '../components/Comments/NovelCommentSection';
@@ -108,7 +109,7 @@ const NovelDetailScreen = () => {
 
       const { data, error: fetchError } = await supabase
         .from('novels')
-        .select('*, users:user_id(name)')
+        .select('id, title, image, summary, chaptertitles, user_id, advance_chapters, tags, viewers_count, is_visible, show_in_home, featured, status, spotlight_rank, users:user_id(name)') // no chapter text (see chapter-text)
         .eq('id', id)
         .eq('is_visible', true)
         .single();
@@ -264,7 +265,11 @@ const NovelDetailScreen = () => {
     if (!novel) return;
     setSavingOffline(true);
     try {
-      await saveNovelForOffline(novel, unlockedChapters, userId);
+      // The text of the free + unlocked chapters, from the server (it only sends what this reader may open).
+      const wanted = [...new Set(['0', '1', '2', ...unlockedChapters.map(String)])];
+      const t = await fetchChapterTexts(novel.id, wanted);
+      if (!t.ok) throw new Error(t.error || 'Couldn’t download the chapters');
+      await saveNovelForOffline({ ...novel, chaptercontents: t.contents }, unlockedChapters, userId);
       setIsSavedOffline(true);
       toast.success('Saved for offline reading');
     } catch (e) {
