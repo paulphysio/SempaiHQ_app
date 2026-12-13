@@ -5,6 +5,7 @@
  */
 import { AppState } from 'react-native';
 import { readerAction } from './readerActions';
+import { markDelivered } from './chat';
 
 const EVERY_MS = 2 * 60 * 1000;
 
@@ -15,6 +16,7 @@ export function startHeartbeat() {
     if (Date.now() - last < 60 * 1000) return; // coming back to the app twice in a minute counts once
     last = Date.now();
     readerAction('ping').catch(() => {});
+    markDelivered(); // chat: messages waiting for me have reached my phone (✓✓ for the sender)
   };
   const run = () => {
     if (timer) return;

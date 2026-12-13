@@ -66,6 +66,17 @@ export default ({ config }) => ({
       },
     ],
     'expo-font',
+    // Chat: voice messages, saving photos/videos to the gallery, video compression (new APK)
+    ['expo-av', { microphonePermission: 'Allow SempaiHQ to record voice messages.' }],
+    [
+      'expo-media-library',
+      {
+        photosPermission: 'Allow SempaiHQ to save chat photos and videos to your gallery.',
+        savePhotosPermission: 'Allow SempaiHQ to save chat photos and videos to your gallery.',
+        isAccessMediaLocationEnabled: false,
+      },
+    ],
+    'react-native-compressor',
     [
       '@react-native-google-signin/google-signin',
       {

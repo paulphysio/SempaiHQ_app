@@ -275,6 +275,24 @@ async function moneyEvent(r: any) {
   }
 }
 
+// ─── chat helpers ───────────────────────────────────────────────────────────
+const pairKey = (a: string, b: string) => (a < b ? `${a}:${b}` : `${b}:${a}`);
+/** ids from `ids` who have muted this chat (chat_prefs.muted_until in the future). */
+async function mutedIn(ids: string[], chatKey: string) {
+  if (!ids.length) return new Set<string>();
+  const { data } = await admin.from('chat_prefs').select('user_id, muted_until').eq('chat_key', chatKey).in('user_id', ids);
+  return new Set((data || []).filter((p: any) => p.muted_until && new Date(p.muted_until) > new Date()).map((p: any) => p.user_id));
+}
+/** What a chat message says in a notification. */
+function chatBody(r: any) {
+  if (r.deleted_at) return '';
+  if (r.poll) return `📊 Poll: ${clip(r.poll.question || r.content, 140)}`;
+  const kind: Record<string, string> = { image: '📷 Photo', gif: '🎞️ GIF', video: '🎥 Video', voice: '🎤 Voice message', file: '📄 Document' };
+  const label = r.media_type ? kind[r.media_type] || '📎 Attachment' : r.media_url ? '📷 Photo' : '';
+  if (r.content) return label ? `${label} · ${clip(r.content, 140)}` : clip(r.content, 160);
+  return label || 'New message';
+}
+
 // ─── handlers, one per table ────────────────────────────────────────────────
 const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
   // A row in the DAO money feed → receipt / "you earned" / admin notices (rules above)
@@ -286,8 +304,9 @@ const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
   async private_messages(r) {
     if (!r.recipient_id || r.recipient_id === r.sender_id) return;
     if (!(await once(`dm:${r.id}`))) return; // the trigger can retry; never push the same message twice
+    if ((await mutedIn([r.recipient_id], pairKey(r.sender_id, r.recipient_id))).size) return;
     const from = await person(r.sender_id);
-    const body = r.content ? clip(r.content, 160) : r.media_url ? '📷 Sent a photo' : 'New message';
+    const body = chatBody(r);
     await sendPush(admin, [r.recipient_id], {
       title: nameOf(from),
       body,
@@ -315,18 +334,44 @@ const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
     });
   },
 
-  // Community chat → only the person you replied to
+  // Community chat → the person you replied to, and anyone you @mentioned
   async messages(r) {
-    if (!r.parent_id) return;
-    const { data: parent } = await admin.from('messages').select('user_id').eq('id', r.parent_id).maybeSingle();
-    if (!parent?.user_id || parent.user_id === r.user_id) return;
-    const from = await person(r.user_id);
-    await sendPush(admin, [parent.user_id], {
-      title: `${nameOf(from)} replied to you`,
-      body: r.content ? clip(r.content, 160) : '📷 Photo',
-      data: { type: 'community' },
-      category: 'community',
-    });
+    const mentioned: string[] = Array.isArray(r.mentions) ? r.mentions.filter((id: string) => id && id !== r.user_id).slice(0, 20) : [];
+    let replyTo: string | null = null;
+    if (r.parent_id) {
+      const { data: parent } = await admin.from('messages').select('user_id').eq('id', r.parent_id).maybeSingle();
+      if (parent?.user_id && parent.user_id !== r.user_id) replyTo = parent.user_id;
+    }
+    if (!replyTo && !mentioned.length) return;
+    if (!(await once(`group:${r.id}`))) return;
+    const muted = await mutedIn([...new Set([...(replyTo ? [replyTo] : []), ...mentioned])], 'group');
+    const from = nameOf(await person(r.user_id));
+    const body = chatBody(r);
+    if (replyTo && !muted.has(replyTo)) {
+      await sendPush(admin, [replyTo], { title: `${from} replied to you`, body, data: { type: 'community' }, category: 'community' });
+    }
+    const tagged = mentioned.filter((id) => id !== replyTo && !muted.has(id));
+    if (tagged.length) {
+      await sendPush(admin, tagged, { title: `${from} mentioned you in Community`, body, data: { type: 'community' }, category: 'community' });
+    }
+  },
+
+  // Hourly (pg_cron): remove chat files whose time is up — saved by the recipient's phone,
+  // expired (Community 14 days, private 30), deleted for everyone, or orphaned.
+  async chat_media_sweep() {
+    for (let round = 0; round < 10; round += 1) {
+      const { data, error } = await admin.rpc('chat_media_due', { p_limit: 200 });
+      if (error) { console.error('[sweep] due', error.message); return; }
+      const paths = [...new Set((data || []).map((x: any) => x.path).filter(Boolean))] as string[];
+      if (!paths.length) return;
+      for (let i = 0; i < paths.length; i += 100) {
+        const chunk = paths.slice(i, i + 100);
+        const rm = await admin.storage.from('chat-files').remove(chunk);
+        if (rm.error) { console.error('[sweep] remove', rm.error.message); return; }
+        await admin.rpc('chat_media_gone', { p_paths: chunk });
+      }
+      if (paths.length < 200) return;
+    }
   },
 
   // New Crazy Corner post → followers (at most once an hour per author)
