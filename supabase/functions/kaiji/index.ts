@@ -1013,6 +1013,39 @@ async function lobby() {
   };
 }
 
+/** Leaderboard from every finished match: wins, losses and draws per wallet (tourney matches included). */
+async function leaderboard() {
+  const rows: any[] = [];
+  for (let from = 0; from < 100_000; from += 1000) {
+    const { data, error } = await db()
+      .from('kaiji_matches').select('wallet_a, wallet_b, winner, outcome')
+      .eq('status', 'settled').in('outcome', ['win', 'draw'])
+      .order('created_at').range(from, from + 999);
+    if (error) throw new Error(error.message);
+    rows.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  const rec: Record<string, { wins: number; losses: number; draws: number }> = {};
+  const add = (w: string | null, k: 'wins' | 'losses' | 'draws') => {
+    if (!w) return;
+    (rec[w] ??= { wins: 0, losses: 0, draws: 0 })[k]++;
+  };
+  for (const m of rows) {
+    if (m.outcome === 'draw') { add(m.wallet_a, 'draws'); add(m.wallet_b, 'draws'); continue; }
+    add(m.wallet_a, m.winner === 'a' ? 'wins' : 'losses');
+    add(m.wallet_b, m.winner === 'b' ? 'wins' : 'losses');
+  }
+  const list = Object.entries(rec).map(([wallet, r]) => {
+    const matches = r.wins + r.losses + r.draws;
+    return { wallet, ...r, matches, win_rate: matches ? (r.wins / matches) * 100 : 0 };
+  });
+  // most wins first; then better win rate; then fewer losses; then more matches
+  list.sort((a, b) => b.wins - a.wins || b.win_rate - a.win_rate || a.losses - b.losses || b.matches - a.matches);
+  const top = list.slice(0, 100);
+  const people = await peopleFor(top.map((x) => x.wallet));
+  return top.map((x, i) => ({ rank: i + 1, ...x, name: people[x.wallet]?.name ?? shortWallet(x.wallet), image: people[x.wallet]?.image ?? null }));
+}
+
 /** A wallet's own match log: every challenge, quick match and tourney match, newest first. */
 async function matchLog(wallet: string) {
   if (!BASE58.test(wallet)) throw new Error('bad_wallet');
@@ -1838,6 +1871,9 @@ Deno.serve(async (req: Request) => {
         break;
       case 'log':
         result = await matchLog(String(body.wallet ?? ''));
+        break;
+      case 'leaderboard':
+        result = { players: await leaderboard() };
         break;
       case 'pick':
         result = { match: await submitPick(body.secret, String(body.matchId ?? ''), body.card) };

@@ -1662,7 +1662,10 @@ const KaijiScreen = () => {
               <View style={styles.leaderboardHeader}>
                 <Text style={styles.leaderboardHeaderRank}>#</Text>
                 <Text style={styles.leaderboardHeaderPlayer}>Player</Text>
-                <Text style={styles.leaderboardHeaderStats}>W-L</Text>
+                <Text style={styles.leaderboardHeaderStats}>W</Text>
+                <Text style={styles.leaderboardHeaderStats}>L</Text>
+                <Text style={styles.leaderboardHeaderStats}>D</Text>
+                <Text style={styles.leaderboardHeaderStats}>Played</Text>
                 <Text style={styles.leaderboardHeaderRate}>Win %</Text>
               </View>
               {leaderboard.map((entry) => (
@@ -1680,8 +1683,11 @@ const KaijiScreen = () => {
                     )}
                     <Text style={styles.leaderboardName}>{entry.name || `${entry.wallet.slice(0, 6)}...${entry.wallet.slice(-4)}`}</Text>
                   </View>
-                  <Text style={styles.leaderboardStats}>{entry.wins}-{entry.matches - entry.wins}</Text>
-                  <Text style={styles.leaderboardRate}>{entry.win_rate.toFixed(1)}%</Text>
+                  <Text style={[styles.leaderboardStats, { color: '#4cd07d' }]}>{entry.wins}</Text>
+                  <Text style={[styles.leaderboardStats, { color: COLORS.bad }]}>{entry.losses ?? 0}</Text>
+                  <Text style={[styles.leaderboardStats, { color: COLORS.dim }]}>{entry.draws ?? 0}</Text>
+                  <Text style={styles.leaderboardStats}>{entry.matches}</Text>
+                  <Text style={styles.leaderboardRate}>{Number(entry.win_rate || 0).toFixed(1)}%</Text>
                 </View>
               ))}
             </ScrollView>
@@ -2428,8 +2434,8 @@ export const getKaijiStyles = (c) => StyleSheet.create({
   leaderboardHeader: { flexDirection: 'row', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: COLORS.line, marginBottom: 8 },
   leaderboardHeaderRank: { width: 40, color: COLORS.dim, fontSize: 12, fontWeight: '800' },
   leaderboardHeaderPlayer: { flex: 1, color: COLORS.dim, fontSize: 12, fontWeight: '800' },
-  leaderboardHeaderStats: { width: 60, color: COLORS.dim, fontSize: 12, fontWeight: '800', textAlign: 'center' },
-  leaderboardHeaderRate: { width: 60, color: COLORS.dim, fontSize: 12, fontWeight: '800', textAlign: 'right' },
+  leaderboardHeaderStats: { width: 54, color: COLORS.dim, fontSize: 12, fontWeight: '800', textAlign: 'center' },
+  leaderboardHeaderRate: { width: 64, color: COLORS.dim, fontSize: 12, fontWeight: '800', textAlign: 'right' },
   leaderboardRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(58,43,34,0.5)' },
   leaderboardRank: { width: 40, color: COLORS.bone, fontSize: 16, fontWeight: '800', textAlign: 'center' },
   leaderboardPlayer: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -2437,8 +2443,8 @@ export const getKaijiStyles = (c) => StyleSheet.create({
   leaderboardAvatarPlaceholder: { width: 32, height: 32, borderRadius: 16, backgroundColor: COLORS.ember, alignItems: 'center', justifyContent: 'center' },
   leaderboardAvatarText: { color: c.bgElevated, fontWeight: '800', fontSize: 14 },
   leaderboardName: { color: COLORS.bone, fontSize: 14, flex: 1 },
-  leaderboardStats: { width: 60, color: COLORS.bone, fontSize: 14, fontWeight: '700', textAlign: 'center' },
-  leaderboardRate: { width: 60, color: COLORS.flame, fontSize: 14, fontWeight: '700', textAlign: 'right' },
+  leaderboardStats: { width: 54, color: COLORS.bone, fontSize: 14, fontWeight: '700', textAlign: 'center' },
+  leaderboardRate: { width: 64, color: COLORS.flame, fontSize: 14, fontWeight: '700', textAlign: 'right' },
 });
 
 export default KaijiScreen;
