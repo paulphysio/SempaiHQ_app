@@ -1,6 +1,6 @@
 import { Dimensions, Platform } from 'react-native';
 import { useTheme } from '../context/ThemeContext';
-import { palettes, brand, space as tokenSpace, radius as tokenRadius } from './tokens';
+import { palettes, brand, space as tokenSpace, radius as tokenRadius, columnWidth } from './tokens';
 
 const D = palettes.dark;
 const L = palettes.light;
@@ -100,8 +100,9 @@ export const layout = {
   gutter: space.lg,
   // 2-column poster grid
   gridGap: space.md,
-  posterW: (SCREEN_W - space.lg * 2 - space.md) / 2,
-  posterH: ((SCREEN_W - space.lg * 2 - space.md) / 2) * 1.5, // 2:3 manga poster
+  // columnWidth: whole px with slack, so two always fit on one row on every phone
+  posterW: columnWidth(SCREEN_W - space.lg * 2, 2, space.md),
+  posterH: columnWidth(SCREEN_W - space.lg * 2, 2, space.md) * 1.5, // 2:3 manga poster
 };
 
 export const status = {

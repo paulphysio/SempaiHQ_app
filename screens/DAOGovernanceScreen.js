@@ -11,47 +11,97 @@ import {
   ActivityIndicator,
   RefreshControl,
   Linking,
+  ScrollView,
   Animated,
   Image,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, useRoute } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 import { supabase } from '../services/supabaseClient';
 import { useTheme } from '../context/ThemeContext';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE = 40;
 const SOLSCAN = 'https://solscan.io/tx/';
 
+// Tabs. "All" is every money movement; points have their own tab so they never drown out payments.
+// The category of a row is set by the database (money_event_category in
+// migrations/20261216_money_feed_everything.sql); categoryOf() mirrors it for rows saved before that.
+const CATEGORIES = [
+  { key: 'all',      label: 'All',       icon: 'stream',       color: '#F36316', hint: 'Every payment, payout and swap' },
+  { key: 'reading',  label: 'Reading',   icon: 'book-open',    color: '#4da3ff', hint: 'Chapter & manga unlocks, subscriptions, HQ Pass' },
+  { key: 'creators', label: 'Creators',  icon: 'feather-alt',  color: '#ff6b9d', hint: 'Badges, writer subscriptions, tips, Pioneers' },
+  { key: 'bazaar',   label: 'Bazaar',    icon: 'store',        color: '#F59E0B', hint: 'Book sales, lends and refunds' },
+  { key: 'kaiji',    label: 'Kaiji',     icon: 'dice',         color: '#a78bfa', hint: 'Wagers, winnings, refunds and fees' },
+  { key: 'wallet',   label: 'Wallet',    icon: 'wallet',       color: '#22d3ee', hint: 'Sends, swaps, cash-outs, wallet upgrades' },
+  { key: 'treasury', label: 'Treasury',  icon: 'landmark',     color: '#44ff88', hint: 'Withdrawals, reward payouts and pool decisions' },
+  { key: 'points',   label: 'Points',    icon: 'star',         color: '#FFC857', hint: 'Reading, comment and referral points' },
+];
+const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.key, c]));
+
 const TYPE_META = {
-  chapter_unlock:     { icon: 'book-open',       color: '#4da3ff', label: 'Chapter' },
-  manga_unlock:       { icon: 'book-reader',     color: '#4da3ff', label: 'Manga' },
-  manga_subscription: { icon: 'star',            color: '#b48cff', label: 'Manga Sub' },
-  bazaar_purchase:    { icon: 'shopping-bag',    color: '#F36316', label: 'Bazaar' },
-  bazaar_lend:        { icon: 'hand-holding',    color: '#F36316', label: 'Lend' },
-  bazaar_refund:      { icon: 'undo',            color: '#ff4444', label: 'Refund' },
-  badge_purchase:     { icon: 'award',           color: '#FFC857', label: 'Badge' },
-  writer_subscription:{ icon: 'heart',           color: '#ff6b9d', label: 'Sub' },
-  kaiji_deposit:      { icon: 'coins',           color: '#a78bfa', label: 'Kaiji' },
-  kaiji_payout:       { icon: 'trophy',          color: '#44ff88', label: 'Kaiji' },
-  kaiji_fee:          { icon: 'percent',         color: '#a78bfa', label: 'Kaiji fee' },
-  hq_pass:            { icon: 'ticket-alt',      color: '#F36316', label: 'HQ Pass' },
-  kaiji_refund:       { icon: 'undo',            color: '#44ff88', label: 'Kaiji' },
-  kaiji_deposit_refund:{ icon: 'undo',           color: '#a78bfa', label: 'Kaiji' },
-  kaiji_sol_swap:     { icon: 'exchange-alt',    color: '#22d3ee', label: 'Swap' },
-  withdrawal:         { icon: 'money-bill-wave', color: '#ff4444', label: 'Withdraw' },
-  token_send:         { icon: 'paper-plane',     color: '#9ca3af', label: 'Send' },
-  jupiter_swap:       { icon: 'exchange-alt',    color: '#22d3ee', label: 'Swap' },
-  creator_tip:        { icon: 'gift',            color: '#ff6b9d', label: 'Tip' },
+  // reading
+  chapter_unlock:        { icon: 'book-open',       label: 'Chapter unlock' },
+  manga_unlock:          { icon: 'book-reader',     label: 'Manga unlock' },
+  manga_subscription:    { icon: 'star',            label: 'Manga subscription' },
+  ad_unlock:             { icon: 'tv',              label: 'Ad unlock' },
+  hq_pass:               { icon: 'ticket-alt',      label: 'HQ Pass' },
+  // creators
+  badge_purchase:        { icon: 'award',           label: 'Badge' },
+  writer_subscription:   { icon: 'heart',           label: 'Writer subscription' },
+  creator_tip:           { icon: 'gift',            label: 'Tip' },
+  pioneer_badge:         { icon: 'flag',            label: 'Pioneer' },
+  seeker_badge:          { icon: 'binoculars',      label: 'Seeker' },
+  held_earnings_paid:    { icon: 'hand-holding-usd', label: 'Held earnings paid' },
+  // bazaar
+  bazaar_purchase:       { icon: 'shopping-bag',    label: 'Purchase' },
+  bazaar_lend:           { icon: 'hand-holding',    label: 'Lend' },
+  bazaar_refund_request: { icon: 'question-circle', label: 'Refund request' },
+  bazaar_refund:         { icon: 'undo',            label: 'Refund approved' },
+  bazaar_refund_declined:{ icon: 'ban',             label: 'Refund declined' },
+  // kaiji
+  kaiji_deposit:         { icon: 'coins',           label: 'Wager' },
+  kaiji_payout:          { icon: 'trophy',          label: 'Winnings' },
+  kaiji_fee:             { icon: 'percent',         label: 'Fee' },
+  kaiji_refund:          { icon: 'undo',            label: 'Refund' },
+  kaiji_deposit_refund:  { icon: 'undo',            label: 'Deposit refund' },
+  kaiji_sol_swap:        { icon: 'exchange-alt',    label: 'Fee → SOL' },
+  // wallet
+  token_send:            { icon: 'paper-plane',     label: 'Send' },
+  jupiter_swap:          { icon: 'exchange-alt',    label: 'Swap' },
+  cashout_link:          { icon: 'money-bill-wave', label: 'Cash-out link' },
+  cashout_cancel:        { icon: 'undo',            label: 'Cash-out cancelled' },
+  wallet_move:           { icon: 'shield-alt',      label: 'Wallet upgrade' },
+  dapp_tx:               { icon: 'globe',           label: 'dApp' },
+  transfer:              { icon: 'paper-plane',     label: 'Transfer' },
+  // treasury
+  withdrawal:            { icon: 'money-bill-wave', label: 'Withdrawal' },
+  reward_payout:         { icon: 'gift',            label: 'Reading reward' },
+  lending_reward:        { icon: 'medal',           label: 'Lending reward' },
+  reward_pool_set:       { icon: 'sliders-h',       label: 'Pool decision' },
+  reward_carry_over:     { icon: 'forward',         label: 'Carried over' },
+  reward_batch_paid:     { icon: 'layer-group',     label: 'Reward batch' },
 };
 
-const FILTERS = [
-  { key: 'all', label: 'All' },
-  { key: 'payments', label: 'Payments', types: ['chapter_unlock', 'manga_unlock', 'manga_subscription', 'bazaar_purchase', 'bazaar_lend', 'badge_purchase', 'writer_subscription', 'creator_tip', 'hq_pass'] },
-  { key: 'kaiji', label: 'Kaiji', types: ['kaiji_deposit', 'kaiji_payout', 'kaiji_fee', 'kaiji_refund', 'kaiji_deposit_refund', 'kaiji_sol_swap'] },
-  { key: 'swaps', label: 'Swaps', types: ['jupiter_swap', 'kaiji_sol_swap', 'token_send'] },
-  { key: 'out', label: 'Payouts', types: ['withdrawal', 'kaiji_payout', 'kaiji_refund', 'kaiji_deposit_refund', 'bazaar_refund'] },
-];
+function categoryOf(t = '') {
+  if (t.startsWith('points_')) return 'points';
+  if (['chapter_unlock', 'manga_unlock', 'manga_subscription', 'ad_unlock', 'hq_pass'].includes(t)) return 'reading';
+  if (['badge_purchase', 'writer_subscription', 'creator_tip', 'pioneer_badge', 'seeker_badge', 'held_earnings_paid'].includes(t)) return 'creators';
+  if (t.startsWith('bazaar_')) return 'bazaar';
+  if (t.startsWith('kaiji_')) return 'kaiji';
+  if (['token_send', 'jupiter_swap', 'cashout_link', 'cashout_cancel', 'wallet_move', 'dapp_tx', 'transfer'].includes(t)) return 'wallet';
+  if (['withdrawal', 'reward_payout', 'reward_pool_set', 'reward_carry_over', 'reward_batch_paid', 'lending_reward', 'weekly_reward', 'kaito_reward', 'airdrop'].includes(t)) return 'treasury';
+  return 'other';
+}
+const catOf = (e) => e.category || categoryOf(e.event_type);
+const inTab = (e, tab) => (tab === 'all' ? catOf(e) !== 'points' : catOf(e) === tab);
+
+function typeMeta(e) {
+  const cat = CAT[catOf(e)] || { color: '#9ca3af' };
+  if (catOf(e) === 'points') return { icon: e.event_type === 'points_referral' ? 'user-friends' : 'star', label: 'Points', color: cat.color };
+  const m = TYPE_META[e.event_type] || { icon: 'money-bill', label: 'Transaction' };
+  return { ...m, color: cat.color };
+}
 
 function timeAgo(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -67,9 +117,10 @@ function shortAddr(addr) {
 }
 
 function formatAmount(amount, asset) {
-  if (amount == null) return '—';
+  if (amount == null) return asset === 'BADGE' ? 'Badge' : '';
   const n = Number(amount);
-  if (!Number.isFinite(n)) return '—';
+  if (!Number.isFinite(n)) return '';
+  if (asset === 'FREE') return 'Free';
   const decimals = ['SOL'].includes(asset) ? 4 : n >= 1000 ? 0 : n >= 1 ? 2 : 4;
   return `${n.toLocaleString(undefined, { maximumFractionDigits: decimals })} ${asset || ''}`.trim();
 }
@@ -78,37 +129,97 @@ const DAOGovernanceScreen = () => {
   const { isDark, colors } = useTheme();
   const styles = useMemo(() => getDAOStyles(colors), [isDark]);
   const navigation = useNavigation();
+  const route = useRoute();
+  const startTab = CAT[route.params?.category] ? route.params.category : 'all';
+  const [tab, setTab] = useState(startTab);
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [filter, setFilter] = useState('all');
-  const [stats, setStats] = useState({ count: 0, volumeUsd: 0 });
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [totals, setTotals] = useState(null);
   const livePulse = useRef(new Animated.Value(0.4)).current;
   const channelRef = useRef(null);
+  const tabRef = useRef(tab);
+  const serverCategories = useRef(true); // false until the category column exists (older database)
 
-  const fetchEvents = useCallback(async (reset = false) => {
+  // A notification can open this screen on a tab
+  useEffect(() => {
+    const c = route.params?.category;
+    if (c && CAT[c] && c !== tabRef.current) setTab(c);
+  }, [route.params?.category]);
+
+  const fetchPage = useCallback(async (which, offset = 0) => {
+    const build = (useCategory) => {
+      let q = supabase.from('money_events').select('*').order('created_at', { ascending: false });
+      if (useCategory) q = which === 'all' ? q.neq('category', 'points') : q.eq('category', which);
+      return q.range(offset, offset + PAGE_SIZE - 1);
+    };
+    let { data, error } = await build(serverCategories.current);
+    if (error && serverCategories.current) {
+      // The migration that adds `category` hasn't run yet: filter on the phone instead.
+      serverCategories.current = false;
+      ({ data, error } = await build(false));
+    }
+    if (error) throw error;
+    const rows = data || [];
+    return { rows: serverCategories.current ? rows : rows.filter((e) => inTab(e, which)), full: rows.length === PAGE_SIZE };
+  }, []);
+
+  const fetchTotals = useCallback(async (which) => {
     try {
-      const { data, error } = await supabase
-        .from('money_events')
-        .select('*')
-        .order('created_at', { ascending: false })
-        .limit(PAGE_SIZE);
-      if (error) throw error;
-      setEvents(data || []);
-      const usd = (data || []).reduce((a, e) => a + (Number(e.usd_value) || 0), 0);
-      setStats({ count: (data || []).length, volumeUsd: usd });
+      const { data, error } = await supabase.rpc('money_feed_totals', { p_category: which });
+      if (!error && data) setTotals(data);
+      else setTotals(null);
+    } catch {
+      setTotals(null);
+    }
+  }, []);
+
+  const load = useCallback(async (which) => {
+    try {
+      const { rows, full } = await fetchPage(which, 0);
+      if (tabRef.current !== which) return; // the person switched tabs meanwhile
+      setEvents(rows);
+      setHasMore(full);
     } catch (e) {
       console.error('[DAO feed] fetch failed:', e.message);
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
-  }, []);
+    fetchTotals(which);
+  }, [fetchPage, fetchTotals]);
+
+  const loadMore = useCallback(async () => {
+    if (loadingMore || !hasMore || loading) return;
+    setLoadingMore(true);
+    const which = tabRef.current;
+    try {
+      const { rows, full } = await fetchPage(which, events.length);
+      if (tabRef.current !== which) return;
+      setEvents((prev) => {
+        const seen = new Set(prev.map((e) => e.id));
+        return [...prev, ...rows.filter((e) => !seen.has(e.id))];
+      });
+      setHasMore(full);
+    } catch (e) {
+      console.warn('[DAO feed] more failed:', e.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [loadingMore, hasMore, loading, fetchPage, events.length]);
 
   useEffect(() => {
-    fetchEvents(true);
+    tabRef.current = tab;
+    setLoading(true);
+    setEvents([]);
+    setHasMore(true);
+    load(tab);
+  }, [tab, load]);
 
-    // Live updates: any new money_events row appears instantly.
+  useEffect(() => {
+    // Live updates: a new row appears instantly when it belongs to the open tab.
     // Unique topic per mount — reusing a name returns the already-subscribed
     // channel and .on() after subscribe() throws.
     const topic = `money_events_feed_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -116,11 +227,15 @@ const DAOGovernanceScreen = () => {
       .channel(topic)
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'money_events' }, (payload) => {
         const row = payload.new;
-        setEvents((prev) => [row, ...prev].slice(0, PAGE_SIZE));
-        setStats((s) => ({
-          count: s.count + 1,
-          volumeUsd: s.volumeUsd + (Number(row.usd_value) || 0),
-        }));
+        if (!row || !inTab(row, tabRef.current)) return;
+        setEvents((prev) => (prev.some((e) => e.id === row.id) ? prev : [row, ...prev]));
+        setTotals((t) => (t ? {
+          ...t,
+          count: Number(t.count || 0) + 1,
+          last_24h: Number(t.last_24h || 0) + 1,
+          volume_usd: Number(t.volume_usd || 0) + (catOf(row) !== 'points' ? Number(row.usd_value) || 0 : 0),
+          points: Number(t.points || 0) + (catOf(row) === 'points' && row.direction === 'in' ? Number(row.amount) || 0 : 0),
+        } : t));
       })
       .subscribe();
 
@@ -137,18 +252,31 @@ const DAOGovernanceScreen = () => {
       loop.stop();
       if (channelRef.current) supabase.removeChannel(channelRef.current);
     };
-  }, [fetchEvents, livePulse]);
-
-  const activeTypes = FILTERS.find((f) => f.key === filter)?.types;
-  const visible = activeTypes ? events.filter((e) => activeTypes.includes(e.event_type)) : events;
+  }, [livePulse]);
 
   const openTx = (sig) => {
     if (sig) Linking.openURL(SOLSCAN + sig).catch(() => {});
   };
 
+  const active = CAT[tab];
+  const isPoints = tab === 'points';
+  // Totals from the server (all-time for this tab); counted from what's loaded if it isn't there yet.
+  const shownUsd = events.reduce((a, e) => a + (catOf(e) !== 'points' ? Number(e.usd_value) || 0 : 0), 0);
+  const shownPts = events.reduce((a, e) => a + (catOf(e) === 'points' && e.direction === 'in' ? Number(e.amount) || 0 : 0), 0);
+  const stat1 = totals ? Number(totals.count || 0) : events.length;
+  const stat2 = isPoints
+    ? Math.round(totals ? Number(totals.points || 0) : shownPts).toLocaleString()
+    : `$${(totals ? Number(totals.volume_usd || 0) : shownUsd).toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  const stat3 = totals ? Number(totals.last_24h || 0) : events.filter((e) => Date.now() - new Date(e.created_at).getTime() < 86400000).length;
+
   const renderEvent = ({ item }) => {
-    const meta = TYPE_META[item.event_type] || { icon: 'money-bill', color: '#9ca3af', label: 'Tx' };
+    const meta = typeMeta(item);
     const isOut = item.direction === 'out';
+    const amountText = formatAmount(item.amount, item.asset);
+    const who = shortAddr(item.wallet);
+    const to = item.counterparty && item.counterparty !== item.wallet
+      ? (item.counterparty.length > 20 ? shortAddr(item.counterparty) : item.counterparty)
+      : '';
     return (
       <TouchableOpacity
         style={styles.row}
@@ -160,21 +288,28 @@ const DAOGovernanceScreen = () => {
         </View>
         <View style={styles.rowMain}>
           <View style={styles.rowTop}>
-            <Text style={styles.rowTitle} numberOfLines={1}>{item.title}</Text>
-            <Text style={[styles.rowAmount, { color: isOut ? '#ff6b6b' : '#44ff88' }]}>
-              {isOut ? '−' : '+'}{formatAmount(item.amount, item.asset)}
-            </Text>
+            <Text style={styles.rowTitle} numberOfLines={1}>{item.title || meta.label}</Text>
+            {amountText ? (
+              <Text style={[styles.rowAmount, { color: catOf(item) === 'points' ? meta.color : isOut ? '#ff6b6b' : '#44ff88' }]}>
+                {amountText === 'Free' || amountText === 'Badge' ? amountText : `${isOut ? '−' : '+'}${amountText}`}
+              </Text>
+            ) : null}
           </View>
+          {item.detail ? <Text style={styles.rowDetail} numberOfLines={1}>{item.detail}</Text> : null}
           <View style={styles.rowBottom}>
+            <View style={[styles.typePill, { borderColor: meta.color + '66', backgroundColor: meta.color + '18' }]}>
+              <Text style={[styles.typePillText, { color: meta.color }]}>{tab === 'all' ? `${CAT[catOf(item)]?.label || 'Other'} · ${meta.label}` : meta.label}</Text>
+            </View>
             <Text style={styles.rowMeta} numberOfLines={1}>
-              {meta.label}
+              {who ? who : ''}{who && to ? ' → ' : ''}{to}
             </Text>
             <Text style={styles.rowTime}>{timeAgo(item.created_at)}</Text>
           </View>
-          {item.usd_value != null && Number(item.usd_value) > 0 && (
+          {item.usd_value != null && Number(item.usd_value) > 0 && catOf(item) !== 'points' && item.asset !== 'USDC' && (
             <Text style={styles.rowUsd}>≈ ${Number(item.usd_value).toFixed(2)}</Text>
           )}
         </View>
+        {item.tx_sig ? <Icon name="external-link-alt" size={10} color={colors.textMuted} style={{ marginLeft: 8 }} /> : null}
       </TouchableOpacity>
     );
   };
@@ -194,7 +329,7 @@ const DAOGovernanceScreen = () => {
       {/* Header */}
       <GelPageHeader
         title="DAO Governance"
-        subtitle="Every payment, payout and swap — in the open"
+        subtitle="Every payment, payout, swap and reward — in the open"
         right={
           <View style={styles.liveBadge}>
             <Animated.View style={[styles.liveDot, { opacity: livePulse }]} />
@@ -203,58 +338,70 @@ const DAOGovernanceScreen = () => {
         }
       />
 
-      {/* Stats strip */}
+      {/* Category tabs */}
+      <View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+          {CATEGORIES.map((c) => {
+            const on = tab === c.key;
+            return (
+              <TouchableOpacity
+                key={c.key}
+                style={[styles.chip, on && { backgroundColor: c.color + '22', borderColor: c.color }]}
+                onPress={() => setTab(c.key)}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+              >
+                <Icon name={c.icon} size={11} color={on ? c.color : colors.textMuted} />
+                <Text style={[styles.chipText, on && { color: c.color }]}>{c.label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+      <Text style={styles.tabHint}>{active?.hint}</Text>
+
+      {/* Stats strip — for the open tab */}
       <View style={styles.statsRow}>
         <View style={styles.statBox}>
-          <Text style={styles.statValue}>{stats.count}</Text>
-          <Text style={styles.statLabel}>Events</Text>
+          <Text style={styles.statValue}>{stat1.toLocaleString()}</Text>
+          <Text style={styles.statLabel}>{totals ? 'All-time' : 'Loaded'}</Text>
         </View>
         <View style={styles.statBox}>
-          <Text style={styles.statValue}>${stats.volumeUsd.toFixed(2)}</Text>
-          <Text style={styles.statLabel}>Tracked USD</Text>
+          <Text style={[styles.statValue, { color: active?.color }]}>{stat2}</Text>
+          <Text style={styles.statLabel}>{isPoints ? 'Points given' : 'Volume (USD)'}</Text>
         </View>
         <View style={styles.statBox}>
-          <Text style={styles.statValue}>{visible.length}</Text>
-          <Text style={styles.statLabel}>Shown</Text>
+          <Text style={styles.statValue}>{stat3.toLocaleString()}</Text>
+          <Text style={styles.statLabel}>Last 24h</Text>
         </View>
-      </View>
-
-      {/* Filters */}
-      <View style={styles.filterRow}>
-        {FILTERS.map((f) => (
-          <TouchableOpacity
-            key={f.key}
-            style={[styles.chip, filter === f.key && styles.chipActive]}
-            onPress={() => setFilter(f.key)}
-          >
-            <Text style={[styles.chipText, filter === f.key && styles.chipTextActive]}>{f.label}</Text>
-          </TouchableOpacity>
-        ))}
       </View>
 
       {/* Feed */}
       {loading ? (
         <View style={styles.center}>
           <ActivityIndicator size="large" color={colors.accent} />
-          <Text style={styles.loadingText}>Loading treasury feed…</Text>
+          <Text style={styles.loadingText}>Loading {active?.label?.toLowerCase()} activity…</Text>
         </View>
       ) : (
         <FlatList
-          data={visible}
-          keyExtractor={(e) => e.id}
+          data={events}
+          keyExtractor={(e) => String(e.id)}
           renderItem={renderEvent}
           contentContainerStyle={styles.list}
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.4}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
-              onRefresh={() => { setRefreshing(true); fetchEvents(true); }}
+              onRefresh={() => { setRefreshing(true); load(tabRef.current); }}
               tintColor={colors.accent}
             />
           }
+          ListFooterComponent={loadingMore ? <ActivityIndicator style={{ marginVertical: 16 }} color={colors.accent} /> : null}
           ListEmptyComponent={
             <View style={styles.center}>
-              <Icon name="satellite-dish" size={28} color="#444" />
-              <Text style={styles.emptyText}>No money events yet.{"\n"}Payments, swaps and payouts will appear here live.</Text>
+              <Icon name={active?.icon || 'satellite-dish'} size={28} color="#444" />
+              <Text style={styles.emptyText}>Nothing here yet.{'\n'}{active?.hint} will appear here live.</Text>
             </View>
           }
         />
@@ -314,9 +461,16 @@ export const getDAOStyles = (c) => StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: 16,
-    marginBottom: 10,
+    marginBottom: 6,
   },
+  tabHint: { color: c.textMuted, fontSize: 11, paddingHorizontal: 18, marginBottom: 10 },
+  typePill: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 1, marginRight: 8 },
+  typePillText: { fontSize: 10, fontWeight: '700' },
+  rowDetail: { color: c.textSecondary || c.textMuted, fontSize: 11, marginTop: 2 },
   chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 16,

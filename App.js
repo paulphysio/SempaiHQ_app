@@ -452,6 +452,7 @@ const AppContent = ({ setIsStatusBarHidden }) => {
           else if (data.type === 'feed_post' && data.postId) navigationRef.navigate('Feed', { postId: data.postId });
           else if (data.type === 'profile' && data.userId) navigationRef.navigate('Profile', { userId: data.userId });
           else if (data.type === 'bazaar_book' && data.bookId) navigationRef.navigate('BazaarBook', { bookId: data.bookId });
+          else if (data.type === 'money') navigationRef.navigate('DAOGovernance', { category: data.category || 'all' });
           else if (data.mangaId) navigationRef.navigate('MangaDetail', { id: data.mangaId });
           else if (data.novelId) navigationRef.navigate('NovelDetail', { id: data.novelId });
           else return true;

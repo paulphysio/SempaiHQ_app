@@ -161,6 +161,25 @@ const MangaDetailScreen = () => {
   // Refresh progress when coming back from the reader.
   useEffect(() => navigation.addListener('focus', loadProgress), [navigation, loadProgress]);
 
+  // Eye count: a signed-in reader is counted once per series when they open its page (as novels
+  // are). The server keeps it to once per person; it updates the number shown here straight away.
+  useEffect(() => {
+    if (!id) return undefined;
+    let alive = true;
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session?.user) return;
+        const { data, error } = await supabase.rpc('record_title_view', { p_content_type: 'manga', p_content_id: id });
+        if (error || !alive || !data?.counted) return;
+        setManga((m) => (m ? { ...m, viewers_count: (Number(m.viewers_count) || 0) + 1 } : m));
+      } catch {
+        /* the count is best effort: never disturbs the page */
+      }
+    })();
+    return () => { alive = false; };
+  }, [id]);
+
   const openChapter = useCallback(
     (chapterId) => navigation.navigate('MangaChapter', { mangaId: id, chapterId }),
     [navigation, id]

@@ -237,7 +237,8 @@ const s = StyleSheet.create({
   onlineLabel: { color: 'rgba(255,255,255,0.9)', fontSize: 13, fontWeight: '700' },
   updated: { color: 'rgba(255,255,255,0.75)', fontSize: 11 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -5, marginBottom: 12 },
-  tile: { width: '47%', flexGrow: 1, margin: 5, borderWidth: 1, borderRadius: 22, padding: 14, overflow: 'hidden' },
+  tile: { flexBasis: '40%', flexGrow: 1, margin: 5, // 2 per row on any width (47% + margins overflowed under ~333px)
+    borderWidth: 1, borderRadius: 22, padding: 14, overflow: 'hidden' },
   tileTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 4 },
   tileIcon: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', marginTop: 2 },
   tileValue: { fontSize: 26, fontWeight: '900', marginTop: 10 },

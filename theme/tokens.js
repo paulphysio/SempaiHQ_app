@@ -199,6 +199,14 @@ export const surfacePalettes = {
 
 
 export const space = { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28, huge: 40 };
+
+/**
+ * Width of one card in a wrapping grid of `cols` columns across `total` px with `gap` between.
+ * Rounded DOWN to a whole px, minus 1 px of slack: an exact fractional width can overflow by a
+ * hair once Android snaps it to the screen's pixel grid (often on small / older phones), and
+ * then every row wraps — one card per row instead of two.
+ */
+export const columnWidth = (total, cols, gap) => Math.max(0, Math.floor((total - gap * (cols - 1)) / cols) - 1);
 export const radius = { sm: 8, md: 12, lg: 16, xl: 22, pill: 999 };
 
 /** Bundled brand mark — never load the logo over the network. */

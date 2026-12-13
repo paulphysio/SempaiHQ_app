@@ -647,7 +647,8 @@ async function settleMatch(matchId: string) {
         direction: 'out',
         asset: 'SKR',
         amount: Number(it.amount) / 10 ** cfg().decimals,
-        wallet: isFeeShare ? null : (m.winner === 'a' ? m.wallet_a : m.wallet_b),
+        // a refund (draw / cancel) goes to each player: it.wallet; a payout goes to the winner
+        wallet: isFeeShare ? null : isWin ? (m.winner === 'a' ? m.wallet_a : m.wallet_b) : it.wallet,
         counterparty: isFeeShare ? cfg().feeWallet : (isWin ? (m.winner === 'a' ? m.wallet_b : m.wallet_a) : null),
         title: isFeeShare ? 'Kaiji fee' : `Kaiji ${isWin ? 'payout' : m.outcome === 'cancelled' ? 'cancel refund' : 'draw refund'}`,
         detail: `match ${m.id.slice(0, 8)} · wager ${wagerHuman} SKR`,

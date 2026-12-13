@@ -206,6 +206,34 @@ async function verifiedUsdReceived(signature: string, payer: string, authorWalle
   return { usd: price ? (raw / 10 ** decimals) * price : null, raw, tx };
 }
 
+// What the phone may add to the DAO money feed itself (its own wallet moves).
+const PHONE_EVENT_TYPES = new Set([
+  "token_send", "jupiter_swap", "creator_tip", "cashout_link", "cashout_cancel", "wallet_move", "dapp_tx", "transfer",
+]);
+
+/** How much `wallet` received in a parsed transaction: SOL, or the largest token it gained. */
+function receivedBy(tx: any, wallet: string): { asset: string; amount: number; mint?: string } | null {
+  const keys: string[] = (tx?.transaction?.message?.accountKeys || []).map((k: any) => (typeof k === "string" ? k : k.pubkey));
+  const symbolOf = (mint: string) => Object.keys(MINTS).find((s) => MINTS[s] === mint) || `${mint.slice(0, 4)}…`;
+  let best: { asset: string; amount: number; mint?: string } | null = null;
+  const pre = new Map<string, number>();
+  for (const b of tx?.meta?.preTokenBalances || []) {
+    if (b.owner === wallet) pre.set(`${b.accountIndex}:${b.mint}`, Number(b.uiTokenAmount?.uiAmount || 0));
+  }
+  for (const b of tx?.meta?.postTokenBalances || []) {
+    if (b.owner !== wallet) continue;
+    const gained = Number(b.uiTokenAmount?.uiAmount || 0) - (pre.get(`${b.accountIndex}:${b.mint}`) || 0);
+    if (gained > 0 && (!best || gained > best.amount)) best = { asset: symbolOf(b.mint), amount: gained, mint: b.mint };
+  }
+  if (best) return best;
+  const i = keys.indexOf(wallet);
+  if (i >= 0) {
+    const lamports = (tx.meta?.postBalances?.[i] ?? 0) - (tx.meta?.preBalances?.[i] ?? 0);
+    if (lamports > 0) return { asset: "SOL", amount: lamports / 1e9 };
+  }
+  return null;
+}
+
 function memosOf(tx: any): string[] {
   const out: string[] = [];
   const all: any[] = [...(tx?.transaction?.message?.instructions || [])];
@@ -343,7 +371,8 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
 
     const bal = await amethystOf(user.id);
     const points = bal >= 5e6 ? 25 : bal >= 1e6 ? 20 : bal >= 5e5 ? 17 : bal >= 2.5e5 ? 15 : bal >= 1e5 ? 12 : 10;
-    await admin.rpc("increment_weekly_points", { user_id: user.id, points });
+    // award_points records the reason (source) so the DAO Points tab can say "Comment points"
+    await admin.rpc("award_points", { p_user: user.id, p_points: points, p_source: "comment_reward", p_ref: marker });
     await admin.from(table).update({ is_rewarded: true }).eq("id", c.id);
     await logEvent({ destination_user_id: user.id, event_type: "credit", amount_change: points, source_currency: "Token",
       event_details: marker, wallet_address: user.wallet_address });
@@ -475,8 +504,9 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
       .eq(isUuid ? "id" : "wallet_address", ref).maybeSingle();
     if (!inviter || inviter.id === user.id) return { awarded: false, reason: "bad_referrer" };
 
-    await admin.rpc("increment_weekly_points", { user_id: user.id, points: 100 });
-    await admin.rpc("increment_weekly_points", { user_id: inviter.id, points: 100 });
+    // source "referral" → DAO Points tab + a "+100 referral points" notification to both
+    await admin.rpc("award_points", { p_user: user.id, p_points: 100, p_source: "referral", p_ref: marker });
+    await admin.rpc("award_points", { p_user: inviter.id, p_points: 100, p_source: "referral", p_ref: `referral_inviter:${user.id}` });
     await logEvent({ destination_user_id: user.id, event_type: "credit", amount_change: 100, source_currency: "Token",
       event_details: marker, wallet_address: user.wallet_address });
     await logEvent({ destination_user_id: inviter.id, event_type: "credit", amount_change: 100, source_currency: "Token",
@@ -555,6 +585,16 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     });
     if (error) throw new Error(error.message);
     await admin.from("users").update({ is_benefactor: true, benefactor_level: p.plan }).eq("id", user.id);
+    // DAO feed (+ receipt to the reader, "new subscriber" to the writer via push-events)
+    try {
+      await admin.from("money_events").insert({
+        event_type: "writer_subscription", direction: "in", asset: currency, amount: null, usd_value: usd ?? tier.price,
+        wallet, counterparty: author.wallet_address, user_id: user.id, recipient_user_id: novel.user_id,
+        title: `${tier.name} writer subscription`,
+        detail: `${tier.chapters === 999 ? "all chapters" : `${tier.chapters} chapters`} · ${tier.days}d`,
+        tx_sig: signature, meta: { writer_id: novel.user_id, novel_id: p.novelId, plan_type: p.plan },
+      });
+    } catch (_) { /* the feed never blocks the plan */ }
     return { activated: true, expiresAt, chapters: tier.chapters };
   },
 
@@ -622,6 +662,15 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
       user_id: user.id, badge_id: badge!.id, acquired_at: new Date().toISOString(),
     });
     if (gErr) throw new Error(gErr.message);
+    try {
+      await admin.from("money_events").insert({
+        event_type: "seeker_badge", direction: "in", asset: "SKR",
+        amount: Number(post.uiTokenAmount?.uiAmount ?? 0) || null,
+        wallet: signers.find((s) => myWallets.has(s)), counterparty: creatorWallet,
+        user_id: user.id, recipient_user_id: creator.id, title: "Seeker badge", tx_sig: sig,
+        meta: { creator_id: creator.id },
+      });
+    } catch (_) { /* the feed never blocks the badge */ }
     return { granted: true };
   },
 
@@ -629,6 +678,10 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
   async money_event({ user, myWallets }, p) {
     const sig = String(p.tx_sig || "");
     if (!sig) throw new Refuse("Missing transaction");
+    // The phone may only report its own wallet moves. Payments (unlocks, badges, Bazaar …) are
+    // logged by the server functions that verify them — a phone can't add those to the feed.
+    const eventType = clip(p.event_type || "transfer", 40);
+    if (!PHONE_EVENT_TYPES.has(eventType)) throw new Refuse("This kind of activity is logged by the server");
     const { data: dupe } = await admin.from("money_events").select("id").eq("tx_sig", sig).limit(1);
     if (dupe?.length) return { logged: false, reason: "already" };
 
@@ -645,22 +698,38 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     const num = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : null);
     // Dollar value from a live price for the token — never the app's own figure
     // (it used to treat every non-SOL token as $1, so 5 SKR showed as $5).
-    const asset = clip(p.asset || "", 16).toUpperCase();
-    const amount = num(p.amount);
+    let asset = clip(p.asset || "", 16).toUpperCase();
+    let amount = num(p.amount);
+    const counterparty = p.counterparty ? clip(p.counterparty, 64) : null;
+    const meta: Record<string, unknown> = (p.meta && typeof p.meta === "object" && !Array.isArray(p.meta)) ? { ...p.meta } : {};
+    delete meta.verified_to; // only the server sets this
+
+    // A send or tip notifies the person who received it — so the amount and the receiver come
+    // from the transaction itself, never from the phone.
+    if ((eventType === "token_send" || eventType === "creator_tip") && counterparty && !myWallets.has(counterparty)) {
+      const got = receivedBy(tx, counterparty);
+      if (got) {
+        asset = got.asset;
+        amount = got.amount;
+        meta.verified_to = counterparty;
+        if (got.mint) meta.mint = got.mint;
+      }
+    }
+
     const price = amount != null ? await usdPrice(asset) : null;
     await admin.from("money_events").insert({
-      event_type: clip(p.event_type || "transfer", 40),
+      event_type: eventType,
       direction: ["in", "out"].includes(p.direction) ? p.direction : "out",
       asset,
       amount,
       usd_value: price != null && amount != null ? amount * price : null,
       wallet: signers.find((s: string) => myWallets.has(s)),
-      counterparty: p.counterparty ? clip(p.counterparty, 64) : null,
+      counterparty,
       user_id: user.id,
       title: clip(p.title || "", 120),
       detail: clip(p.detail || "", 240),
       tx_sig: sig,
-      meta: (p.meta && typeof p.meta === "object") ? p.meta : null,
+      meta: Object.keys(meta).length ? meta : null,
     });
     return { logged: true };
   },
@@ -989,6 +1058,14 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     if (error) throw new Error(error.message);
     await logEvent({ destination_user_id: user.id, event_type: "reward_pool_set", amount_change: pool, source_currency: "SMP",
       event_details: `reward_pool_10d:${pool}` });
+    // Public: treasury decisions are shown in the DAO feed (Treasury tab)
+    try {
+      await admin.from("money_events").insert({
+        event_type: "reward_pool_set", direction: "out", asset: "SMP", amount: pool, wallet: user.wallet_address,
+        user_id: user.id, title: `10-day reward pool set to ${pool.toLocaleString("en-US")} SMP`,
+        detail: "Applies to every reward cycle from now on",
+      });
+    } catch (_) { /* never blocks the setting */ }
     // Cycles that ended while no pool was set can close now
     try { await admin.rpc("close_due_reward_cycles"); } catch { /* the daily job will */ }
     return { pool_smp: pool };
@@ -1007,6 +1084,17 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     if (!count) await admin.from("reward_cycles").update({ status: "paid" }).eq("cycle_no", cycleNo);
     await logEvent({ destination_user_id: user.id, event_type: "reward_carry_over", amount_change: 0, source_currency: "SMP",
       event_details: `reward_cycle:${cycleNo}:batch:${batchNo}:no_token_account:${(moved || []).length}` });
+    if ((moved || []).length) {
+      try {
+        const total = (moved || []).reduce((n: number, m: any) => n + (Number(m.amount_smp) || 0), 0);
+        await admin.from("money_events").insert({
+          event_type: "reward_carry_over", direction: "out", asset: "SMP", amount: total, wallet: user.wallet_address,
+          user_id: user.id, title: `${(moved || []).length} reward${(moved || []).length === 1 ? "" : "s"} carried to the next cycle`,
+          detail: `Cycle ${cycleNo}, batch ${batchNo} — readers with no SMP account yet`,
+          meta: { cycle_no: cycleNo, batch_no: batchNo },
+        });
+      } catch (_) { /* never blocks the carry-over */ }
+    }
     return { carried: (moved || []).length };
   },
 
@@ -1089,8 +1177,8 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     if (error) throw new Error(error.message);
     await logEvent({ destination_user_id: authorId, event_type: "held_earnings_paid", amount_change: Number(due), source_currency: currency,
       event_details: `held_earnings:${rows.length}:${sig}`.slice(0, 255), wallet_address: to });
-    await push([authorId], "💸 Your held earnings arrived",
-      "Readers' payments that were waiting for your account just landed in your wallet.", { type: "wallet" }, "money");
+    // The writer's notification + DAO feed row come from the writer_held_earnings trigger
+    // (migrations/20261216_money_feed_everything.sql → push-events).
     return { paid: rows.length, amount_raw: due.toString(), by: user.id };
   },
 

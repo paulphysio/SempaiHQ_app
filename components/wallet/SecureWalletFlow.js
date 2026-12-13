@@ -23,6 +23,7 @@ import {
   newRecoveryWords, walletFromRecoveryWords, isValidRecoveryWords, MIN_PASSWORD_LENGTH,
 } from '../../services/walletVault';
 import { moveAllFunds } from '../../services/walletMove';
+import { logMoneyEvent } from '../../services/moneyFeed';
 import { RPC_URL } from '../../constants';
 
 const short = (a) => (a ? `${a.slice(0, 4)}…${a.slice(-4)}` : '');
@@ -124,6 +125,25 @@ export default function SecureWalletFlow({ visible, mode = 'create', onClose, on
             if (from.publicKey.toString() !== address) {
               const connection = new Connection(RPC_URL, 'confirmed');
               move = await moveAllFunds({ connection, from, to: address, onProgress: setProgress });
+              // DAO feed (Wallet tab) + a bell receipt. Best effort: never blocks the upgrade.
+              const lastSig = move?.signatures?.[move.signatures.length - 1];
+              if (lastSig) {
+                const what = [
+                  ...(move.moved || []).map((m) => `${m.amount} ${m.mint.slice(0, 4)}…`),
+                  move.solMoved ? `${move.solMoved.toFixed(4)} SOL` : null,
+                ].filter(Boolean);
+                logMoneyEvent({
+                  event_type: 'wallet_move',
+                  direction: 'out',
+                  asset: move.solMoved ? 'SOL' : '',
+                  amount: move.solMoved || null,
+                  counterparty: address,
+                  title: 'Wallet upgrade: funds moved to the new wallet',
+                  detail: what.length ? `Moved ${what.join(', ')}` : 'Old wallet emptied',
+                  tx_sig: lastSig,
+                  meta: { tokens: (move.moved || []).length, skipped: (move.skipped || []).length },
+                });
+              }
             }
           }
         }

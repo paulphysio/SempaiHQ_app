@@ -5,7 +5,7 @@ import { FontAwesome5 } from '@expo/vector-icons';
 import { useNavigation } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import GelOrb from '../nav/GelOrb';
-import { coverSource, radius, space } from '../../theme/tokens';
+import { coverSource, radius, space, columnWidth } from '../../theme/tokens';
 import { STATUS, formatCount } from '../detail/DetailKit';
 import { BOTTOM_NAV_CLEARANCE } from '../GlobalBottomNav';
 
@@ -338,14 +338,29 @@ export const PosterCard = React.memo(({ item, width = 128, onOpen }) => {
 PosterCard.displayName = 'PosterCard';
 
 /** Two-column (phone) / three / four-column (tablet) poster grid. */
-export const posterColumnWidth = (cols) => (SCREEN_W - GUTTER * 2 - space.md * (cols - 1)) / cols;
+export const posterColumnWidth = (cols, total = SCREEN_W - GUTTER * 2) => columnWidth(total, cols, space.md);
+
+/**
+ * The real width of a grid's container, measured once it's on screen (starts from the
+ * screen-based guess). Cards sized from it always fit — also in split screen, after
+ * rotating, or where the page's padding differs. Returns [width, onLayout].
+ */
+export const useGridWidth = (fallback = SCREEN_W - GUTTER * 2) => {
+  const [w, setW] = React.useState(fallback);
+  const onLayout = React.useCallback((e) => {
+    const x = Math.floor(e?.nativeEvent?.layout?.width || 0);
+    if (x > 0) setW((prev) => (prev === x ? prev : x));
+  }, []);
+  return [w, onLayout];
+};
 export const gridColumns = SCREEN_W >= 1024 ? 4 : SCREEN_W >= 768 ? 3 : 2;
 
 export const PosterGrid = ({ items, onOpen }) => {
   const { styles } = useKit();
-  const w = posterColumnWidth(gridColumns);
+  const [total, onLayout] = useGridWidth();
+  const w = posterColumnWidth(gridColumns, total);
   return (
-    <View style={styles.grid}>
+    <View style={styles.grid} onLayout={onLayout}>
       {items.map((item) => (
         <PosterCard key={`${item.kind}-${item.id}`} item={item} width={w} onOpen={onOpen} />
       ))}

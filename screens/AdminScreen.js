@@ -570,7 +570,8 @@ const AdminScreen = () => {
     sectionTitle: { fontSize: 13, fontWeight: '800', color: colors.textMuted, letterSpacing: 1.5, textTransform: 'uppercase', marginBottom: 12 },
     statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
     statCard: {
-      width: '48%', backgroundColor: colors.bgCard, borderRadius: 14, padding: 14,
+      flexBasis: '44%', flexGrow: 1, backgroundColor: colors.bgCard, // 2 per row on any width
+      borderRadius: 14, padding: 14,
       borderWidth: 1, borderColor: colors.border,
     },
     statTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },

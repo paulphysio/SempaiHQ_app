@@ -352,7 +352,17 @@ function CashOutTab({ address, signTransactionOnly }) {
         onPress: async () => {
           setCancelling(link.code);
           try {
-            await cancelCashout({ owner: address, code: link.code, signTransactionOnly });
+            const cancelSig = await cancelCashout({ owner: address, code: link.code, signTransactionOnly });
+            logMoneyEvent({
+              event_type: 'cashout_cancel',
+              direction: 'in',
+              asset: 'USDC',
+              amount: Number(link.amount) || null,
+              wallet: address,
+              counterparty: 'Jupiter Send',
+              title: `Cash-out link cancelled (${link.amount} USDC back)`,
+              tx_sig: cancelSig,
+            });
             toast.success('Cancelled — the USDC is back in your wallet.');
             if (made?.code === link.code) setMade(null);
           } catch (e) {

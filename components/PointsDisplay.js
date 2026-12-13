@@ -245,7 +245,9 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.05)',
     borderRadius: 12,
     padding: 12,
-    width: '48%',
+    // 2 per row on any width: 48% + the 12px gap overflowed on phones narrower than ~300px
+    flexBasis: '44%',
+    flexGrow: 1,
     borderWidth: 1,
     borderColor: 'rgba(155, 89, 182, 0.2)',
   },

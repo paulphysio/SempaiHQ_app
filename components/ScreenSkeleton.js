@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useRef } from 'react';
 import { Animated, Dimensions, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../context/ThemeContext';
-import { radius, space } from '../theme/tokens';
+import { radius, space, columnWidth } from '../theme/tokens';
 
 /**
  * Content-shaped loading placeholders. Each variant mirrors the layout of the
@@ -68,7 +68,7 @@ const FeedPost = ({ colors }) => (
   </View>
 );
 
-const posterW = (SCREEN_W - GUTTER * 2 - space.md) / 2;
+const posterW = columnWidth(SCREEN_W - GUTTER * 2, 2, space.md);
 const GridPoster = () => (
   <View style={{ width: posterW }}>
     <Block w={posterW} h={posterW * 1.5} r={radius.lg} />

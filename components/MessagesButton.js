@@ -67,7 +67,11 @@ const classify = (msg, colors) => {
       return { group: 'titles', icon: 'store', tint: colors.electric, label: 'New in the Bazaar' };
     case 'bazaar_sale':
     case 'bazaar_lend':
-      return { group: 'other', icon: 'coins', tint: colors.gold, label: msg.type === 'bazaar_sale' ? 'Sale' : 'Book borrowed' };
+      return { group: 'money', icon: 'coins', tint: colors.gold, label: msg.type === 'bazaar_sale' ? 'Sale' : 'Book borrowed' };
+    case 'money':
+    case 'rewards_ready':
+      // receipts, "you earned", payouts, refunds — label comes from the notification itself
+      return { group: 'money', icon: 'coins', tint: colors.gold, label: msg.data?.label || 'Money' };
     default:
       return { group: 'other', icon: 'bell', tint: colors.info, label: 'Update' };
   }
@@ -78,6 +82,7 @@ const FILTERS = [
   { key: 'chapters', label: 'Chapters' },
   { key: 'titles', label: 'New titles' },
   { key: 'social', label: 'Social' },
+  { key: 'money', label: 'Money' },
   { key: 'announcements', label: 'Announcements' },
 ];
 
@@ -358,6 +363,10 @@ export const MessagesSheet = ({ open, onClose, messages, loading, loaded, isWall
         const d = msg.data || {};
         if (d.postId) navigation.navigate('Feed', { postId: d.postId });
         else if (d.bookId) navigation.navigate('BazaarBook', { bookId: d.bookId });
+        else if (d.type === 'rewards') navigation.navigate('Rewards');
+        else if (d.type === 'kaiji') navigation.navigate('Kaiji');
+        else if (d.type === 'admin_payouts') navigation.navigate('Admin', { tab: 'payouts' });
+        else if (d.type === 'money') navigation.navigate('DAOGovernance', { category: d.category || 'all' });
         else if (d.userId) navigation.navigate('Profile', { userId: d.userId });
         else if (msg.manga_id) navigation.navigate('MangaDetail', { id: msg.manga_id });
         else if (msg.novel_id) navigation.navigate('NovelDetail', { id: msg.novel_id });

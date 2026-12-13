@@ -27,10 +27,10 @@ import ScreenSkeleton, { HOME } from '../components/ScreenSkeleton';
 import { EmptyState } from '../components/ui';
 import GelOrb from '../components/nav/GelOrb';
 import { ActionButton, makeDetailStyles, formatCount } from '../components/detail/DetailKit';
-import { PosterCard, SectionHeader } from '../components/page/PageKit';
+import { PosterCard, SectionHeader, useGridWidth } from '../components/page/PageKit';
 import { BOTTOM_NAV_CLEARANCE } from '../components/GlobalBottomNav';
 import { toast } from '../components/Toast';
-import { coverSource, radius, space } from '../theme/tokens';
+import { coverSource, radius, space, columnWidth } from '../theme/tokens';
 
 /*
  * Home — same design language as the detail pages and the gel navigation.
@@ -164,10 +164,10 @@ const ContinueCard = React.memo(({ item, onOpen, styles, colors }) => {
 ContinueCard.displayName = 'ContinueCard';
 
 /** Explore card: artwork fading into the card, gel icon riding the seam. */
-const ExploreTile = ({ item, locked, onPress, styles, colors, isDark }) => (
+const ExploreTile = ({ item, locked, onPress, styles, colors, isDark, width }) => (
   <Pressable
     onPress={onPress}
-    style={({ pressed }) => [styles.tile, pressed && { transform: [{ scale: 0.97 }] }]}
+    style={({ pressed }) => [styles.tile, width ? { width } : null, pressed && { transform: [{ scale: 0.97 }] }]}
     accessibilityRole="button"
     accessibilityLabel={`${item.title}. ${item.desc}${locked ? '. Requires a wallet' : ''}`}
   >
@@ -209,6 +209,9 @@ const ExploreTile = ({ item, locked, onPress, styles, colors, isDark }) => (
 
 /* ═════════════════════════════════════════════════════════════ screen ═══ */
 const Home = () => {
+  // Two cards per row on every phone: sized from the grid's measured width (see columnWidth).
+  const [gridW, onGridLayout] = useGridWidth(SCREEN_W - GUTTER * 2);
+  const colW = columnWidth(gridW, 2, space.md);
   const navigation = useNavigation();
   const walletCtx = useContext(EmbeddedWalletContext);
   const wallet = walletCtx?.wallet;
@@ -642,7 +645,7 @@ const Home = () => {
 
   /* ── offline: same design, saved novels only ── */
   if (offline) {
-    const posterW = (SCREEN_W - GUTTER * 2 - space.md) / 2;
+    const posterW = colW;
     return (
       <View style={styles.page}>
         {background}
@@ -668,7 +671,7 @@ const Home = () => {
           ) : (
             <>
               <SectionHeader title="Your saved novels" styles={styles} colors={colors} />
-              <View style={styles.grid}>
+              <View style={styles.grid} onLayout={onGridLayout}>
                 {novelCards.map((item) => (
                   <PosterCard key={item.id} item={item} width={posterW} onOpen={openItem} styles={styles} colors={colors} />
                 ))}
@@ -806,7 +809,7 @@ const Home = () => {
 
         {/* explore */}
         <SectionHeader title="Explore" styles={styles} colors={colors} />
-        <View style={styles.tiles}>
+        <View style={styles.tiles} onLayout={onGridLayout}>
           {EXPLORE.map((item) => (
             <ExploreTile
               key={item.key}
@@ -816,6 +819,7 @@ const Home = () => {
               styles={styles}
               colors={colors}
               isDark={isDark}
+              width={colW}
             />
           ))}
         </View>
@@ -982,7 +986,7 @@ const makeStyles = (c, isDark) =>
     // explore — 2 × 2 artwork cards
     tiles: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
     tile: {
-      width: (SCREEN_W - GUTTER * 2 - space.md) / 2,
+      width: columnWidth(SCREEN_W - GUTTER * 2, 2, space.md),
       borderRadius: radius.lg,
       overflow: 'hidden',
       backgroundColor: c.bgCard,

@@ -68,8 +68,220 @@ async function everyone(exclude: string | null) {
   return ids.filter((id) => id !== exclude);
 }
 
+// ─── money: who hears about each DAO-feed row ───────────────────────────────
+// One money_events row = one transaction. `actor` is the person who did it (user_id, or the
+// owner of `wallet`); `other` is the person on the receiving side (recipient_user_id, the
+// title's creator, or the owner of `counterparty`). Each rule says what each of them gets:
+//   push: bell + phone notification · bell: in-app bell only · omitted: nothing.
+// Receipts for the reader's own payments are push (chosen 2026-12-13); a person's own wallet
+// moves (send, swap, cash-out) only get a quiet bell receipt.
+
+type Who = { id: string; name: string };
+type Note = { title: string; body: string; push: boolean; data?: Record<string, unknown> };
+type Ctx = { r: any; amt: string; actor: Who | null; other: Who | null; what: string };
+type MoneyRule = {
+  receipt?: (c: Ctx) => Note | null;
+  other?: (c: Ctx) => Note | null;
+  self?: boolean; // the actor IS the recipient (payouts): send `other` even when actor === other
+  admins?: (c: Ctx) => Note | null; // every admin except the actor
+  author?: (c: Ctx) => Note | null; // the Bazaar book's author (refund decisions)
+  onceKey?: (r: any) => string; // group several rows into one notification
+};
+
+// Sent from the phone (reader-actions → money_event): the server checked the transaction is the
+// caller's own, and sets meta.verified_to only when that wallet really received tokens in it.
+const CLIENT_TYPES = new Set(['token_send', 'jupiter_swap', 'creator_tip', 'cashout_link', 'cashout_cancel', 'wallet_move', 'dapp_tx', 'transfer']);
+
+function fmtAmount(amount: unknown, asset: unknown) {
+  const n = Number(amount);
+  if (amount == null || !Number.isFinite(n) || n === 0) return '';
+  const a = String(asset || '');
+  const digits = a === 'SOL' ? 4 : n >= 1000 ? 0 : n >= 1 ? 2 : 4;
+  return `${n.toLocaleString('en-US', { maximumFractionDigits: digits })} ${a}`.trim();
+}
+const withUsd = (r: any, amt: string) => {
+  const usd = Number(r.usd_value);
+  return amt && Number.isFinite(usd) && usd > 0 && r.asset !== 'USDC' ? `${amt} (~$${usd.toFixed(2)})` : amt;
+};
+
+const toDao = (category: string) => ({ type: 'money', category });
+const R = (title: string, body: string, push: boolean, data?: Record<string, unknown>): Note => ({ title, body, push, data });
+
+const MONEY_RULES: Record<string, MoneyRule> = {
+  // ── reading ──
+  chapter_unlock: {
+    receipt: (c) => R('Chapter unlocked ✅', `${c.what} — you paid ${c.amt}.`, true, toDao('reading')),
+    other: (c) => R('💸 A reader unlocked your chapter', `${c.actor?.name || 'Someone'} paid ${c.amt} for ${c.what}.`, true, toDao('reading')),
+  },
+  manga_unlock: {
+    receipt: (c) => R('Manga unlocked ✅', `${c.what} — you paid ${c.amt}.`, true, toDao('reading')),
+    other: (c) => R('💸 A reader unlocked your manga', `${c.actor?.name || 'Someone'} paid ${c.amt} for ${c.what}.`, true, toDao('reading')),
+  },
+  manga_subscription: {
+    receipt: (c) => R('Subscription active ⭐', `${c.what} — you paid ${c.amt}.`, true, toDao('reading')),
+    other: (c) => R('⭐ New subscriber', `${c.actor?.name || 'Someone'} subscribed to ${c.what} (${c.amt}).`, true, toDao('reading')),
+  },
+  ad_unlock: {
+    other: (c) => R('📺 Chapter unlocked with an ad', `${c.actor?.name || 'A reader'} unlocked Chapter ${c.r.meta?.chapter ?? ''} of ${c.what} by watching an ad.`, false, toDao('reading')),
+  },
+  hq_pass: {
+    receipt: (c) => R('HQ Access Pass active 🎟️', `You paid ${c.amt}. ${c.r.detail || ''}`.trim(), true, toDao('reading')),
+  },
+
+  // ── creators ──
+  badge_purchase: {
+    receipt: (c) => R('Badge unlocked 🏅', `${c.r.title} — you paid ${c.amt}.`, true, toDao('creators')),
+    other: (c) => R('🏅 New badge supporter', `${c.actor?.name || 'Someone'} bought your ${c.r.title} (${c.amt}).`, true, toDao('creators')),
+  },
+  writer_subscription: {
+    receipt: (c) => R('Subscription active ❤️', `${c.r.title} — you paid ${c.amt}.`, true, toDao('creators')),
+    other: (c) => R('❤️ New subscriber', `${c.actor?.name || 'Someone'} took your ${c.r.title} (${c.amt}).`, true, toDao('creators')),
+  },
+  creator_tip: {
+    receipt: (c) => R('Tip sent 🎁', `You tipped ${c.other?.name || 'a creator'} ${c.amt}.`, false, toDao('creators')),
+    other: (c) => R('🎁 You got a tip!', `${c.actor?.name || 'Someone'} tipped you ${c.amt}.`, true, toDao('creators')),
+  },
+  pioneer_badge: {
+    receipt: (c) => R("🚩 You're a Pioneer!", `You were the first to pay ${c.other?.name || 'this creator'} — the Pioneer badge is yours.`, true, toDao('creators')),
+    other: (c) => R('🚩 You have a new Pioneer', `${c.actor?.name || 'Someone'} was the first to open your account by paying you.`, true, toDao('creators')),
+  },
+  seeker_badge: {
+    receipt: () => R('🔭 Seeker badge earned', 'Your tip opened a creator’s SKR account.', true, toDao('creators')),
+    other: (c) => R('🔭 Your SKR account is open', `${c.actor?.name || 'Someone'} opened it with a tip.`, true, toDao('creators')),
+  },
+  held_earnings_paid: {
+    self: true,
+    // one payout transaction can settle many held payments: one notification per transaction
+    onceKey: (r) => `held-paid:${r.tx_sig || r.id}`,
+    other: () => R('💸 Your held earnings arrived', 'Readers’ payments that were waiting for your account just landed in your wallet.', true, toDao('creators')),
+  },
+
+  // ── bazaar ──
+  bazaar_purchase: {
+    receipt: (c) => R('Book purchased 📚', `“${c.what}” is in your library — you paid ${c.amt}.`, true, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+    other: (c) => R('You made a sale! 💸', `“${c.what}” sold to ${c.actor?.name || 'a reader'} — ${c.amt}.`, true, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+  },
+  bazaar_lend: {
+    receipt: (c) => R('Book borrowed 📖', `“${c.what}” — you paid ${c.amt}.`, true, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+    other: (c) => R('Someone borrowed your book 📖', `${c.actor?.name || 'A reader'} borrowed “${c.what}”.`, true, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+  },
+  bazaar_refund_request: {
+    receipt: (c) => R('Refund request sent', `${c.r.title}. An admin will review it.`, false, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+    other: (c) => R('↩️ Refund requested', `${c.actor?.name || 'Someone'} asked for a refund — ${c.r.title.replace(/^Refund requested: /, '')}.`, true, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+    admins: (c) => R('↩️ Refund to review', `${c.actor?.name || 'Someone'}: ${c.r.title}.`, true, { type: 'money', category: 'bazaar' }),
+  },
+  bazaar_refund: {
+    other: (c) => R('✅ Refund approved', `${c.r.title.replace(/^Refund approved: /, '')} — ${c.amt || 'your payment'} is being returned.`, true, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+    author: (c) => R('Refund approved', `${c.r.title}. The buyer no longer has access.`, false, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+  },
+  bazaar_refund_declined: {
+    other: (c) => R('Refund declined', `${c.r.title.replace(/^Refund declined: /, '')}${c.r.detail ? ` — ${c.r.detail}` : ''}.`, true, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+    author: (c) => R('Refund declined', `${c.r.title}. The buyer keeps access.`, false, { type: 'bazaar_book', bookId: c.r.meta?.book_id }),
+  },
+
+  // ── kaiji: results already push from the kaiji function / kaiji_matches — bell entries only ──
+  kaiji_payout: { receipt: (c) => R('🏆 Kaiji winnings', `${c.r.title}: ${c.amt} sent to your wallet.`, false, { type: 'kaiji' }) },
+  kaiji_refund: { receipt: (c) => R('Kaiji refund', `${c.r.title}: ${c.amt} returned.`, false, { type: 'kaiji' }) },
+  kaiji_deposit_refund: { receipt: (c) => R('Kaiji deposit returned', `${c.amt} is back in your wallet.`, false, { type: 'kaiji' }) },
+
+  // ── wallet ──
+  token_send: {
+    receipt: (c) => R('Sent ✈️', `${c.amt} to ${c.other?.name || 'another wallet'}.`, false, toDao('wallet')),
+    other: (c) => R('📥 You received tokens', `${c.actor?.name || 'Someone'} sent you ${c.amt}.`, true, toDao('wallet')),
+  },
+  jupiter_swap: { receipt: (c) => R('Swap complete 🔄', c.r.title || `Swapped ${c.amt}.`, false, toDao('wallet')) },
+  cashout_link: { receipt: (c) => R('Cash-out link created 💵', `${c.amt} is waiting in your Jupiter link. Keep the claim code private.`, false, toDao('wallet')) },
+  cashout_cancel: { receipt: (c) => R('Cash-out link cancelled', `${c.amt} came back to your wallet.`, false, toDao('wallet')) },
+  wallet_move: { receipt: (c) => R('Wallet upgraded 🔐', c.r.detail || 'Your funds moved to your new wallet.', false, toDao('wallet')) },
+
+  // ── treasury ──
+  withdrawal: { receipt: (c) => R('Withdrawal sent 💸', `${c.amt} is on its way to your wallet.`, true, toDao('treasury')) },
+  reward_payout: {
+    self: true,
+    other: (c) => R('🎉 Your reading reward is here', `${c.amt} from the 10-day rewards (${c.r.detail || ''}).`, true, { type: 'rewards' }),
+  },
+  lending_reward: {
+    self: true,
+    other: (c) => R('🎉 Lending reward paid', `${c.r.title} — ${c.amt}.`, true, toDao('treasury')),
+  },
+  reward_pool_set: { admins: (c) => R('Reward pool changed', `${c.actor?.name || 'An admin'}: ${c.r.title}.`, false, { type: 'admin_payouts' }) },
+  reward_carry_over: { admins: (c) => R('Rewards carried over', `${c.actor?.name || 'An admin'}: ${c.r.title}.`, false, { type: 'admin_payouts' }) },
+
+  // ── points (only referrals reach this function — see the trigger's WHEN) ──
+  points_referral: {
+    self: true,
+    other: () => R('🎉 +100 referral points', 'Thanks for growing SempaiHQ — the points count toward this cycle’s rewards.', true, { type: 'rewards' }),
+  },
+};
+
+/** Name of the thing a feed row is about (novel / manga / book), when it has one. */
+async function subjectOf(r: any): Promise<{ title: string; owner: string | null }> {
+  const m = r.meta || {};
+  if (m.novel_id) {
+    const { data } = await admin.from('novels').select('title, user_id').eq('id', m.novel_id).maybeSingle();
+    if (data) return { title: clip(data.title, 60), owner: data.user_id };
+  }
+  if (m.manga_id) {
+    const { data } = await admin.from('manga').select('title, user_id').eq('id', m.manga_id).maybeSingle();
+    if (data) return { title: clip(data.title, 60), owner: data.user_id };
+  }
+  if (m.book_id) {
+    const { data } = await admin.from('bazaar_books').select('title, author_id').eq('id', m.book_id).maybeSingle();
+    if (data) return { title: clip(data.title, 60), owner: data.author_id };
+  }
+  return { title: clip(r.detail || r.title, 60), owner: null };
+}
+
+async function deliver(ids: string[], note: Note | null, r: any, actorId: string | null) {
+  const to = [...new Set(ids.filter(Boolean))];
+  if (!note || !to.length) return;
+  const data = { ...(note.data || {}), eventId: r.id };
+  await addToBell(admin, to, { type: 'money', message: `${note.title} — ${note.body}`, actor_id: actorId, data: { ...data, label: note.title } });
+  if (note.push) {
+    await sendPush(admin, to, { title: note.title, body: note.body, data, category: data.type === 'kaiji' ? 'kaiji' : 'money', collapseId: `money-${r.id}` });
+  }
+}
+
+async function moneyEvent(r: any) {
+  const rule = MONEY_RULES[r.event_type];
+  if (!rule) return;
+  if (!(await once(`money:${r.id}`))) return; // pg_net can retry; one notification per row
+  if (rule.onceKey && !(await once(rule.onceKey(r)))) return;
+
+  const actorId: string | null = r.user_id || (r.wallet ? (await userIdsForWallets([r.wallet]))[0] || null : null);
+  const subject = await subjectOf(r);
+
+  let otherId: string | null = r.recipient_user_id || r.meta?.writer_id || subject.owner || null;
+  if (!otherId && r.counterparty) {
+    if (/^[0-9a-f-]{36}$/i.test(r.counterparty)) otherId = r.counterparty; // benefactor-payment stores the writer's id
+    else if (BASE58.test(r.counterparty)) {
+      // A phone-reported row only names a recipient the server saw receive tokens on-chain.
+      const trusted = !CLIENT_TYPES.has(r.event_type) || r.meta?.verified_to === r.counterparty;
+      if (trusted) otherId = (await userIdsForWallets([r.counterparty]))[0] || null;
+    }
+  }
+
+  const actor = actorId ? { id: actorId, name: nameOf(await person(actorId)) } : null;
+  const other = otherId ? { id: otherId, name: nameOf(await person(otherId)) } : null;
+  const c: Ctx = { r: { ...r, title: String(r.title || '') }, amt: withUsd(r, fmtAmount(r.amount, r.asset)) || 'a payment', actor, other, what: subject.title || 'it' };
+
+  if (rule.receipt && actorId) await deliver([actorId], rule.receipt(c), r, actorId);
+  if (rule.other && otherId && (rule.self || otherId !== actorId)) await deliver([otherId], rule.other(c), r, rule.self ? null : actorId);
+  if (rule.author && r.meta?.author_id && r.meta.author_id !== actorId) await deliver([r.meta.author_id], rule.author(c), r, actorId);
+  if (rule.admins) {
+    const { data } = await admin.from('users').select('id').eq('isSuperuser', true);
+    const ids = (data || []).map((a: any) => a.id).filter((id: string) => id !== actorId);
+    await deliver(ids, rule.admins(c), r, actorId);
+  }
+}
+
 // ─── handlers, one per table ────────────────────────────────────────────────
 const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
+  // A row in the DAO money feed → receipt / "you earned" / admin notices (rules above)
+  async money_events(r) {
+    await moneyEvent(r);
+  },
+
   // Private message → the recipient
   async private_messages(r) {
     if (!r.recipient_id || r.recipient_id === r.sender_id) return;
@@ -187,17 +399,8 @@ const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
     await sendPush(admin, targets, { title, body, data: { type: 'bazaar_book', bookId: r.id }, category: 'bazaar' });
   },
 
-  // Bazaar sale / loan → the book's author
-  async bazaar_purchases(r) {
-    const { data: book } = await admin.from('bazaar_books').select('author_id, title').eq('id', r.book_id).maybeSingle();
-    if (!book?.author_id || book.author_id === r.buyer_id) return;
-    const lend = r.access_type === 'lend';
-    const amount = r.author_amount != null ? `${Number(r.author_amount)} ${r.currency}` : `$${r.price_usd}`;
-    const title = lend ? 'Someone borrowed your book 📖' : 'You made a sale! 💸';
-    const body = lend ? `“${clip(book.title, 60)}” was just borrowed.` : `“${clip(book.title, 60)}” sold — ${amount} is yours.`;
-    await addToBell(admin, [book.author_id], { type: lend ? 'bazaar_lend' : 'bazaar_sale', message: body, data: { bookId: r.book_id } });
-    await sendPush(admin, [book.author_id], { title, body, data: { type: 'bazaar_book', bookId: r.book_id }, category: 'money' });
-  },
+  // Bazaar sale / loan: notified from its money_events row now (buyer receipt + author) — see
+  // MONEY_RULES. The bazaar_purchases trigger still fires; with no handler it is skipped.
 
   // New manga / comic → everyone
   async manga(r) {

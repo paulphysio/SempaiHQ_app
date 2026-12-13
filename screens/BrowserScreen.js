@@ -22,6 +22,7 @@ import { GelGlass, GelModal, GelInset, GelRow, GelOption } from '../components/g
 import { toast } from '../components/Toast';
 import { RPC_URL } from '../constants';
 import { WALLET_BRIDGE } from '../components/browser/walletBridge';
+import { logMoneyEvent } from '../services/moneyFeed';
 
 const HOME = 'sempai://home';
 const SITES_KEY = 'browser_connected_sites_v1';
@@ -181,6 +182,20 @@ export default function BrowserScreen() {
           return reply(id, true, { tx: signed });
         }
         const signature = await signAndSendTransaction(tx);
+        // DAO feed (Wallet tab). Best effort — the site already has its answer.
+        if (typeof signature === 'string' && signature) {
+          const sol = sim?.solChange ?? null;
+          logMoneyEvent({
+            event_type: 'dapp_tx',
+            direction: sol != null && sol > 0 ? 'in' : 'out',
+            asset: 'SOL',
+            amount: sol != null ? Math.abs(sol) : null,
+            counterparty: hostOf(site),
+            title: `Approved on ${hostOf(site)}`,
+            detail: `${programs.length} program${programs.length === 1 ? '' : 's'}`,
+            tx_sig: signature,
+          });
+        }
         return reply(id, true, { signature });
       }
 
