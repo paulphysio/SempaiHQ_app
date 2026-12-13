@@ -161,6 +161,12 @@ export async function resumeMatch() {
 /** Public details of a challenge for the accept screen. */
 export const getChallenge = (challengeId) => call('challenge', { challengeId });
 
+/** Everything happening in Kaiji right now: open games, tournaments, live matches, latest results. */
+export const getLobby = () => call('lobby');
+
+/** One wallet's own match log (challenges, quick matches, tourney matches), newest first. */
+export const getMatchLog = (wallet) => call('log', { wallet });
+
 export const getMatchState = async (matchId) => call('state', { secret: await secretOrThrow(), matchId });
 export const submitPick = async (matchId, card) => (await call('pick', { secret: await secretOrThrow(), matchId, card })).match; // 'R' | 'P' | 'S'
 export const cancelWaiting = async (matchId) => (await call('cancel', { secret: await secretOrThrow(), matchId })).match;

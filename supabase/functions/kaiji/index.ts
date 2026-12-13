@@ -880,6 +880,181 @@ async function challengeInfo(id: string) {
   };
 }
 
+// ------------------------------------------------------------------------------------------ lobby
+// One public snapshot of everything happening in Kaiji, so players don't depend on notifications:
+// open games (challenges + quick matches waiting for an opponent), tournaments, live matches and the
+// latest results. Plus a per-wallet match log. Public data only: no secrets, no picks.
+const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const displayName = (u: any, w: string) => (u?.name && !BASE58.test(u.name) ? u.name : shortWallet(w));
+
+/** Name + picture for many wallets at once (main wallet or a linked one). */
+async function peopleFor(wallets: string[]) {
+  const out: Record<string, { wallet: string; name: string; image: string | null }> = {};
+  const list = [...new Set(wallets.filter(Boolean))];
+  for (let i = 0; i < list.length; i += 200) {
+    const chunk = list.slice(i, i + 200);
+    const { data: us } = await db().from('users').select('id, name, image, wallet_address').in('wallet_address', chunk);
+    (us ?? []).forEach((u: any) => { out[u.wallet_address] = { wallet: u.wallet_address, name: displayName(u, u.wallet_address), image: u.image ?? null }; });
+    const missing = chunk.filter((w) => !out[w]);
+    if (!missing.length) continue;
+    const { data: links } = await db().from('user_wallets').select('address, user_id').in('address', missing);
+    const ids = [...new Set((links ?? []).map((l: any) => l.user_id))];
+    if (!ids.length) continue;
+    const { data: u2 } = await db().from('users').select('id, name, image').in('id', ids);
+    const byId = Object.fromEntries((u2 ?? []).map((u: any) => [u.id, u]));
+    (links ?? []).forEach((l: any) => {
+      const u = byId[l.user_id];
+      if (u) out[l.address] = { wallet: l.address, name: displayName(u, l.address), image: u.image ?? null };
+    });
+  }
+  list.forEach((w) => { if (!out[w]) out[w] = { wallet: w, name: shortWallet(w), image: null }; });
+  return out;
+}
+
+/** Win / loss / draw records for many wallets in one query. */
+async function recordsFor(wallets: string[]) {
+  const list = [...new Set(wallets.filter((w) => BASE58.test(w)))];
+  const out: Record<string, { wins: number; losses: number; draws: number }> = {};
+  list.forEach((w) => { out[w] = { wins: 0, losses: 0, draws: 0 }; });
+  if (!list.length) return out;
+  const inList = `(${list.join(',')})`;
+  const { data } = await db()
+    .from('kaiji_matches')
+    .select('wallet_a, wallet_b, winner, outcome')
+    .eq('status', 'settled').in('outcome', ['win', 'draw'])
+    .or(`wallet_a.in.${inList},wallet_b.in.${inList}`)
+    .limit(10000);
+  for (const m of data ?? []) {
+    for (const side of ['a', 'b'] as const) {
+      const w = side === 'a' ? m.wallet_a : m.wallet_b;
+      const r = out[w];
+      if (!r) continue;
+      if (m.outcome === 'draw') r.draws++;
+      else if (m.winner === side) r.wins++;
+      else r.losses++;
+    }
+  }
+  return out;
+}
+
+const LOBBY_COLS = 'id, mode, status, wager, wallet_a, wallet_b, wins_a, wins_b, round, winner, outcome, challenge, expires_at, created_at, updated_at, tourney_id, tourney_round, settle_sig';
+
+async function lobby() {
+  const nowMs = Date.now();
+  const [waitingQ, liveQ, recentQ, tOpenQ, tRunQ] = await Promise.all([
+    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'waiting').is('tourney_id', null)
+      .gt('created_at', iso(-Math.max(RULES.challengeSeconds, RULES.waitingSeconds) * 1000 - 60_000))
+      .order('created_at', { ascending: false }).limit(40),
+    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'active').order('updated_at', { ascending: false }).limit(30),
+    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'settled').in('outcome', ['win', 'draw'])
+      .order('updated_at', { ascending: false }).limit(30),
+    db().from('kaiji_tourneys').select('id, size, entry, status, round, expires_at, created_at, kaiji_tourney_players(wallet, left_at)')
+      .eq('status', 'open').gt('expires_at', iso()).order('created_at'),
+    db().from('kaiji_tourneys').select('id, size, entry, status, round, started_at, created_at, kaiji_tourney_players(wallet, left_at, eliminated_round)')
+      .eq('status', 'running').order('started_at', { ascending: false }).limit(10),
+  ]);
+
+  // a quick match waits RULES.waitingSeconds from creation; a challenge until its expires_at
+  const waiting = (waitingQ.data ?? []).filter((m: any) => {
+    const ends = m.challenge && m.expires_at ? Date.parse(m.expires_at) : Date.parse(m.created_at) + RULES.waitingSeconds * 1000;
+    return ends > nowMs;
+  });
+  const live = liveQ.data ?? [];
+  const recent = recentQ.data ?? [];
+  const wallets = [...waiting, ...live, ...recent].flatMap((m: any) => [m.wallet_a, m.wallet_b]);
+  const [people, records] = await Promise.all([peopleFor(wallets), recordsFor(waiting.map((m: any) => m.wallet_a))]);
+  const who = (w: string | null) => (w ? people[w] ?? { wallet: w, name: shortWallet(w), image: null } : null);
+
+  const games = waiting.map((m: any) => ({
+    id: m.id,
+    kind: m.challenge ? 'challenge' : 'quick',
+    wager: String(m.wager),
+    createdAt: m.created_at,
+    expiresAt: m.challenge && m.expires_at ? m.expires_at : new Date(Date.parse(m.created_at) + RULES.waitingSeconds * 1000).toISOString(),
+    player: who(m.wallet_a),
+    record: records[m.wallet_a] ?? { wins: 0, losses: 0, draws: 0 },
+  }));
+  const matchRow = (m: any) => ({
+    id: m.id,
+    tourneyId: m.tourney_id ?? null,
+    challenge: !!m.challenge,
+    wager: String(m.wager),
+    a: who(m.wallet_a),
+    b: who(m.wallet_b),
+    winsA: m.wins_a,
+    winsB: m.wins_b,
+    round: m.round,
+    winner: m.winner ?? null,
+    outcome: m.outcome ?? null,
+    at: m.updated_at,
+  });
+  const seated = (t: any) => (t.kaiji_tourney_players ?? []).filter((p: any) => !p.left_at);
+  const tourneys = [
+    ...(tRunQ.data ?? []).map((t: any) => ({
+      id: t.id, size: t.size, entry: String(t.entry), status: t.status, round: t.round,
+      joined: seated(t).length, left: seated(t).filter((p: any) => !p.eliminated_round).length, startedAt: t.started_at,
+    })),
+    ...(tOpenQ.data ?? []).map((t: any) => ({
+      id: t.id, size: t.size, entry: String(t.entry), status: t.status, round: 0,
+      joined: seated(t).length, expiresAt: t.expires_at,
+    })),
+  ];
+  const win = tourneyWindow();
+  return {
+    now: new Date(nowMs).toISOString(),
+    decimals: cfg().decimals,
+    feeBps: RULES.feeBps,
+    games,
+    tourneys,
+    tourneyOpen: win.open,
+    tourneyOpensAt: win.opensAt,
+    live: live.map(matchRow),
+    recent: recent.map(matchRow),
+  };
+}
+
+/** A wallet's own match log: every challenge, quick match and tourney match, newest first. */
+async function matchLog(wallet: string) {
+  if (!BASE58.test(wallet)) throw new Error('bad_wallet');
+  const { data } = await db()
+    .from('kaiji_matches').select(LOBBY_COLS)
+    .or(`wallet_a.eq.${wallet},wallet_b.eq.${wallet}`)
+    .order('created_at', { ascending: false }).limit(60);
+  const rows = data ?? [];
+  const people = await peopleFor(rows.flatMap((m: any) => [m.wallet_a, m.wallet_b]));
+  return {
+    decimals: cfg().decimals,
+    feeBps: RULES.feeBps,
+    matches: rows.map((m: any) => {
+      const side = m.wallet_a === wallet ? 'a' : 'b';
+      const oppW = side === 'a' ? m.wallet_b : m.wallet_a;
+      let result: string;
+      if (m.status === 'waiting') result = 'waiting';
+      else if (m.status === 'active') result = 'playing';
+      else if (m.outcome === 'win') result = m.winner === side ? 'won' : 'lost';
+      else if (m.outcome === 'draw') result = 'draw';
+      else if (m.outcome === 'void') result = 'void';
+      else if (m.outcome === 'cancelled') result = oppW ? 'cancelled' : 'no_opponent';
+      else result = m.status; // settling / settle_failed
+      return {
+        id: m.id,
+        kind: m.tourney_id ? 'tourney' : m.challenge ? 'challenge' : 'quick',
+        tourneyId: m.tourney_id ?? null,
+        tourneyRound: m.tourney_round ?? null,
+        wager: String(m.wager),
+        opponent: oppW ? people[oppW] : null,
+        myWins: side === 'a' ? m.wins_a : m.wins_b,
+        oppWins: side === 'a' ? m.wins_b : m.wins_a,
+        result,
+        status: m.status,
+        settleSig: m.settle_sig ?? null,
+        createdAt: m.created_at,
+        at: m.updated_at,
+      };
+    }),
+  };
+}
+
 
 // ---------------------------------------------------------------------------------------- tourneys
 // Knockout tournaments. Entries sit in the escrow; tourney matches are normal Kaiji matches with
@@ -1657,6 +1832,12 @@ Deno.serve(async (req: Request) => {
         break;
       case 'challenge':
         result = await challengeInfo(String(body.challengeId ?? ''));
+        break;
+      case 'lobby':
+        result = await lobby();
+        break;
+      case 'log':
+        result = await matchLog(String(body.wallet ?? ''));
         break;
       case 'pick':
         result = { match: await submitPick(body.secret, String(body.matchId ?? ''), body.card) };

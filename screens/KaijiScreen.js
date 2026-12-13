@@ -26,7 +26,9 @@ import {
   clearTourneySession,
   watchMatch,
   clearSession,
+  getLobby,
 } from '../services/kaijiApi';
+import KaijiLobby from '../components/kaiji/KaijiLobby';
 import { getKaijiLeaderboard } from '../services/kaijiLeaderboard';
 import { isOpen, isFinished, viewOf, roundForMe, roundMessage, endInfo, shortAddr } from '../services/kaijiMapping';
 import { useTheme } from '../context/ThemeContext';
@@ -607,6 +609,8 @@ const KaijiScreen = () => {
   const [balTick, setBalTick] = useState(0);
   const [leaderboard, setLeaderboard] = useState([]);
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(false);
+  const [backTo, setBackTo] = useState('modes'); // where the wager / challenge screens go back to ('modes' | 'lobby')
+  const [peek, setPeek] = useState(null); // { challenges, games, live } — lobby counts shown on the menu
 
   const alive = useRef(true);
   const matchId = useRef(0);
@@ -853,6 +857,7 @@ const KaijiScreen = () => {
     if (!isWalletConnected) return connectPrompt();
     if (!cfg) return toast.error('Kaiji is offline — Could not reach the Kaiji server. Try again in a moment.');
     if (!cfg.allowed) return toast.error('Not enabled yet — Normal Mode is limited to test wallets right now.');
+    setBackTo('modes');
     setView('wager');
   };
 
@@ -1198,11 +1203,67 @@ const KaijiScreen = () => {
       return;
     }
     setChallenge({ id: incomingChallenge, loading: true });
+    setBackTo('lobby'); // after looking at it, the lobby shows every other open game
     setView('challenge');
     getChallenge(incomingChallenge)
       .then((c) => alive.current && setChallenge(c))
       .catch((e) => alive.current && setChallenge({ id: incomingChallenge, open: false, error: friendlyError(e.message) }));
   }, [incomingChallenge]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---------------------------------------------------------------- lobby
+  // The menu shows how many open games there are (and a banner for open challenges), polled while it's on screen.
+  useEffect(() => {
+    if (view !== 'modes') return undefined;
+    let dead = false;
+    const tick = () => getLobby()
+      .then((d) => {
+        if (dead) return;
+        const t = Date.parse(d.now || new Date().toISOString());
+        const games = (d.games || []).filter((x) => Date.parse(x.expiresAt) > t && x.player?.wallet !== walletAddress);
+        setPeek({ games: games.length, challenges: games.filter((x) => x.kind === 'challenge').length, live: (d.live || []).length });
+      })
+      .catch(() => !dead && setPeek(null));
+    tick();
+    const t = setInterval(tick, 8000);
+    return () => { dead = true; clearInterval(t); };
+  }, [view, walletAddress]);
+
+  const playable = () => {
+    if (!isWalletConnected) { connectPrompt(); return false; }
+    if (!cfg) { toast.error('Kaiji is offline — Could not reach the Kaiji server. Try again in a moment.'); return false; }
+    if (!cfg.allowed) { toast.error('Not enabled yet — Normal Mode is limited to test wallets right now.'); return false; }
+    return true;
+  };
+  const lobbyAccept = (gm) => {
+    if (!playable()) return;
+    setBackTo('lobby');
+    setChallenge({ id: gm.id, open: true, status: 'waiting', wager: gm.wager, decimals: cfg?.decimals, expiresAt: gm.expiresAt, challenger: gm.player, record: gm.record });
+    setView('challenge');
+    getChallenge(gm.id).then((c) => alive.current && setChallenge(c)).catch(() => {});
+  };
+  const lobbyJoinQuick = (gm) => {
+    if (!playable()) return;
+    const dec = cfg?.decimals ?? 6;
+    const w = Math.round((Number(gm.wager) / 10 ** dec) * 100) / 100;
+    gelAlert(`Play ${gm.player?.name || 'this player'}?`, `Deposit ${w} SKR. Winner takes ${Math.round(w * 2 * (1 - cfg.feeBps / 10000) * 100) / 100} SKR. If someone else gets there first, you'll be matched with the next player or refunded.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: `Deposit ${w} SKR`, onPress: () => { setWagerTokens(w); startOnline({ wagerUnits: gm.wager }); } },
+    ]);
+  };
+  const lobbyWager = () => {
+    if (!NORMAL_MODE_ENABLED) return toast.info('Normal Mode is coming soon');
+    if (!playable()) return;
+    setBackTo('lobby');
+    setView('wager');
+  };
+  const lobbyTourney = (t) => {
+    if (t) {
+      const dec = cfg?.decimals ?? 6;
+      setTSize(t.size);
+      setTEntry(Math.round(Number(t.entry) / 10 ** dec));
+    }
+    onTourney();
+  };
 
   const acceptChallenge = useCallback(() => {
     const c = challenge;
@@ -1535,12 +1596,50 @@ const KaijiScreen = () => {
             <Image source={FACES.P} style={styles.tileGlyph} />
           </ModeTile>
         </View>
-        <Pressable style={styles.leaderboardButton} onPress={() => setView('leaderboard')}>
-          <Text style={styles.leaderboardButtonText}>🏆 View Leaderboard</Text>
-        </Pressable>
+        {peek?.challenges ? (
+          <Pressable style={styles.challengeBanner} onPress={() => setView('lobby')} accessibilityRole="button">
+            <Text style={styles.challengeBannerText}>
+              ⚔️  {peek.challenges === 1 ? 'Someone is looking for a match' : `${peek.challenges} open challenges`} — tap to see who
+            </Text>
+          </Pressable>
+        ) : null}
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Pressable style={[styles.leaderboardButton, { flex: 1.4 }]} onPress={() => setView('lobby')} accessibilityRole="button" accessibilityLabel="Open the lobby">
+            <Text style={styles.leaderboardButtonText}>
+              🏟️ Lobby{peek ? `  ·  ${peek.games} open · ${peek.live} live` : ''}
+            </Text>
+          </Pressable>
+          <Pressable style={[styles.leaderboardButton, { flex: 1, backgroundColor: COLORS.ash, borderWidth: 1, borderColor: COLORS.line }]} onPress={() => setView('leaderboard')}>
+            <Text style={[styles.leaderboardButtonText, { color: COLORS.bone }]}>🏆 Leaderboard</Text>
+          </Pressable>
+        </View>
         <Text style={styles.footnote}>
           4 Rock, 4 Paper, 4 Scissors each. Played cards are gone. Ties replay. First to 3 round wins takes the match.
         </Text>
+      </View>
+    );
+  }
+
+  // ----- lobby: open games, tournaments, live matches, results, my match log -----
+  if (view === 'lobby') {
+    return (
+      <View style={[styles.root, pad]}>
+        <StatusBar hidden />
+        <SpeedLines w={W} h={H} />
+        <KaijiLobby
+          wallet={walletAddress}
+          feeBps={cfg?.feeBps}
+          rm={rm}
+          busy={joining}
+          balance={balancePill}
+          onBack={() => setView('modes')}
+          onChallenge={lobbyWager}
+          onQuick={lobbyWager}
+          onAccept={lobbyAccept}
+          onJoinQuick={lobbyJoinQuick}
+          onTourney={lobbyTourney}
+          onWatch={(t) => openBracket(t.id)}
+        />
       </View>
     );
   }
@@ -1822,7 +1921,7 @@ const KaijiScreen = () => {
         <StatusBar hidden />
         <SpeedLines w={W} h={H} />
         <Embers w={W} h={H} rm={rm} />
-        <Header title="Normal Mode" onBack={() => setView('modes')} right={balancePill} />
+        <Header title="Normal Mode" onBack={() => setView(backTo)} right={balancePill} />
         <View style={styles.wagerRow}>
           <View style={styles.wagerLeft}>
             <Text style={styles.sectionLabel}>CHOOSE YOUR WAGER</Text>
@@ -1919,7 +2018,7 @@ const KaijiScreen = () => {
         <StatusBar hidden />
         <SpeedLines w={W} h={H} />
         <Embers w={W} h={H} rm={rm} />
-        <Header title="Challenge" onBack={() => { setChallenge(null); setView('modes'); }} right={balancePill} />
+        <Header title="Challenge" onBack={() => { setChallenge(null); setView(backTo); }} right={balancePill} />
         {c.loading ? (
           <View style={[styles.centered, { flex: 1 }]}><ActivityIndicator color={COLORS.flame} /></View>
         ) : (
@@ -2320,6 +2419,8 @@ export const getKaijiStyles = (c) => StyleSheet.create({
   ghostText: { color: COLORS.dim, fontSize: 15 },
 
   leaderboardButton: { backgroundColor: COLORS.ember, borderRadius: 12, paddingVertical: 12, alignItems: 'center', marginTop: 8 },
+  challengeBanner: { backgroundColor: 'rgba(255,176,46,0.14)', borderWidth: 1.5, borderColor: COLORS.flame, borderRadius: 12, paddingVertical: 9, paddingHorizontal: 14, alignItems: 'center', marginTop: 4 },
+  challengeBannerText: { color: COLORS.flame, fontWeight: '800', fontSize: 14, letterSpacing: 0.4 },
   leaderboardButtonText: { color: c.bgElevated, fontWeight: '800', fontSize: 16 },
   leaderboardContainer: { flex: 1, backgroundColor: COLORS.ash, borderRadius: 18, borderWidth: 2, borderColor: COLORS.line, padding: 16 },
   leaderboardScroll: { flex: 1 },
