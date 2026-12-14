@@ -209,7 +209,10 @@ async function verifiedUsdReceived(signature: string, payer: string, authorWalle
 // What the phone may add to the DAO money feed itself (its own wallet moves).
 const PHONE_EVENT_TYPES = new Set([
   "token_send", "jupiter_swap", "creator_tip", "cashout_link", "cashout_cancel", "wallet_move", "dapp_tx", "transfer",
+  "hq_donation",
 ]);
+// Donations to SempaiHQ (DAO Governance donation jar) must land in this wallet
+const HQ_TREASURY = "71fLWcS1rvkfyYZvBjHUwHZQbcenk5Bdj2ebXBsgfZzD";
 
 /** How much `wallet` received in a parsed transaction: SOL, or the largest token it gained. */
 function receivedBy(tx: any, wallet: string): { asset: string; amount: number; mint?: string } | null {
@@ -674,6 +677,60 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     return { granted: true };
   },
 
+  // Everything for "My badges": bought badges, badges bought as writer subscriptions
+  // (older built-in badges were only recorded there), pioneer badges — across all linked wallets.
+  async my_badges({ user, myWallets }) {
+    const TIER: Record<string, string> = { blue: "Blue", iron: "Iron", silver: "Silver", gold: "Gold" };
+    const DESC: Record<string, string> = { blue: "Unlock 3 chapters", iron: "Unlock 6 chapters", silver: "Unlock 10 chapters", gold: "Unlock all chapters" };
+    const [{ data: owned }, { data: pioneers }] = await Promise.all([
+      admin.from("user_badges").select("id, badge_id, acquired_at, badges(*)").eq("user_id", user.id),
+      admin.from("pioneer_creators").select("creator_id, first_payment_at").eq("user_id", user.id),
+    ]);
+    const wallets = [...myWallets].filter(Boolean);
+    const { data: subs } = wallets.length
+      ? await admin.from("writer_subscriptions").select("id, writer_id, plan_type, paid_at, expires_at")
+          .in("benefactor_wallet", wallets).order("paid_at", { ascending: false }).limit(200)
+      : { data: [] as any[] };
+
+    const writerIds = uniq([
+      ...(owned || []).map((b: any) => b.badges?.writer_id),
+      ...(pioneers || []).map((p: any) => p.creator_id),
+      ...(subs || []).map((s: any) => s.writer_id),
+    ].filter(Boolean));
+    const writers: Record<string, string> = {};
+    if (writerIds.length) {
+      const { data: ws } = await admin.from("users").select("id, name, wallet_address").in("id", writerIds);
+      const addressy = /^(?:Reader\s+)?[1-9A-HJ-NP-Za-km-z]{3,8}\s*(?:…|\.\.\.)\s*[1-9A-HJ-NP-Za-km-z]{3,8}$|^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+      (ws || []).forEach((w: any) => {
+        const n = String(w.name || "").trim();
+        const a = String(w.wallet_address || "");
+        writers[w.id] = n && !addressy.test(n) ? n : a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : "Writer";
+      });
+    }
+
+    const out: any[] = [...(owned || [])];
+    const have = new Set(out.map((b: any) => `${b.badges?.writer_id}:${String(b.badges?.type || "").toLowerCase()}`));
+    for (const s of subs || []) {
+      const type = String(s.plan_type || "blue").toLowerCase();
+      const key = `${s.writer_id}:${type}`;
+      if (have.has(key)) continue;
+      have.add(key);
+      out.push({
+        id: `sub-${s.id}`, badge_id: `sub-${s.id}`, acquired_at: s.paid_at, expires_at: s.expires_at,
+        badges: { name: `${TIER[type] || "Writer"} Badge`, description: DESC[type] || "", type, image_url: "local", writer_id: s.writer_id },
+      });
+    }
+    for (const p of pioneers || []) {
+      const who = writers[p.creator_id] || "this writer";
+      out.push({
+        id: `pioneer-${p.creator_id}`, badge_id: `pioneer-${p.creator_id}`, acquired_at: p.first_payment_at,
+        badges: { name: `Pioneer of ${who}`, description: `First reader to support ${who}`, type: "pioneer", image_url: "local", writer_id: p.creator_id },
+      });
+    }
+    out.sort((a, b) => String(b.acquired_at || "").localeCompare(String(a.acquired_at || "")));
+    return { badges: out, writers };
+  },
+
   // Only logged for a real transaction signed by one of the caller's wallets.
   async money_event({ user, myWallets }, p) {
     const sig = String(p.tx_sig || "");
@@ -706,7 +763,12 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
 
     // A send or tip notifies the person who received it — so the amount and the receiver come
     // from the transaction itself, never from the phone.
-    if ((eventType === "token_send" || eventType === "creator_tip") && counterparty && !myWallets.has(counterparty)) {
+    // A donation counts only if the treasury really received it
+    if (eventType === "hq_donation") {
+      if (counterparty !== HQ_TREASURY) throw new Refuse("Donations go to the SempaiHQ treasury");
+      if (!receivedBy(tx, HQ_TREASURY)) throw new Refuse("The treasury didn't receive this donation");
+    }
+    if ((eventType === "token_send" || eventType === "creator_tip" || eventType === "hq_donation") && counterparty && !myWallets.has(counterparty)) {
       const got = receivedBy(tx, counterparty);
       if (got) {
         asset = got.asset;
@@ -730,6 +792,7 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
       detail: clip(p.detail || "", 240),
       tx_sig: sig,
       meta: Object.keys(meta).length ? meta : null,
+      ...(eventType === "hq_donation" ? { category: "treasury" } : {}),
     });
     return { logged: true };
   },

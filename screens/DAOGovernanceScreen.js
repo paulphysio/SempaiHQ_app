@@ -21,6 +21,7 @@ import Icon from 'react-native-vector-icons/FontAwesome5';
 import { supabase } from '../services/supabaseClient';
 import { useTheme } from '../context/ThemeContext';
 import { namesFor, looksLikeAddress, scrubAddresses, shortAddress, useIsSuperuser } from '../utils/people';
+import DonationJar from '../components/DonationJar';
 
 const PAGE_SIZE = 40;
 const SOLSCAN = 'https://solscan.io/tx/';
@@ -35,7 +36,7 @@ const CATEGORIES = [
   { key: 'bazaar',   label: 'Bazaar',    icon: 'store',        color: '#F59E0B', hint: 'Book sales, lends and refunds' },
   { key: 'kaiji',    label: 'Kaiji',     icon: 'dice',         color: '#a78bfa', hint: 'Wagers, winnings, refunds and fees' },
   { key: 'wallet',   label: 'Wallet',    icon: 'wallet',       color: '#22d3ee', hint: 'Sends, swaps, cash-outs, wallet upgrades' },
-  { key: 'treasury', label: 'Treasury',  icon: 'landmark',     color: '#44ff88', hint: 'Withdrawals, reward payouts and pool decisions' },
+  { key: 'treasury', label: 'Treasury',  icon: 'landmark',     color: '#44ff88', hint: 'Donations, withdrawals, reward payouts and pool decisions' },
   { key: 'points',   label: 'Points',    icon: 'star',         color: '#FFC857', hint: 'Reading, comment and referral points' },
 ];
 const CAT = Object.fromEntries(CATEGORIES.map((c) => [c.key, c]));
@@ -76,6 +77,7 @@ const TYPE_META = {
   dapp_tx:               { icon: 'globe',           label: 'dApp' },
   transfer:              { icon: 'paper-plane',     label: 'Transfer' },
   // treasury
+  hq_donation:           { icon: 'hand-holding-heart', label: 'Donation' },
   withdrawal:            { icon: 'money-bill-wave', label: 'Withdrawal' },
   reward_payout:         { icon: 'gift',            label: 'Reading reward' },
   lending_reward:        { icon: 'medal',           label: 'Lending reward' },
@@ -91,7 +93,7 @@ function categoryOf(t = '') {
   if (t.startsWith('bazaar_')) return 'bazaar';
   if (t.startsWith('kaiji_')) return 'kaiji';
   if (['token_send', 'jupiter_swap', 'cashout_link', 'cashout_cancel', 'wallet_move', 'dapp_tx', 'transfer'].includes(t)) return 'wallet';
-  if (['withdrawal', 'reward_payout', 'reward_pool_set', 'reward_carry_over', 'reward_batch_paid', 'lending_reward', 'weekly_reward', 'kaito_reward', 'airdrop'].includes(t)) return 'treasury';
+  if (['hq_donation', 'withdrawal', 'reward_payout', 'reward_pool_set', 'reward_carry_over', 'reward_batch_paid', 'lending_reward', 'weekly_reward', 'kaito_reward', 'airdrop'].includes(t)) return 'treasury';
   return 'other';
 }
 const catOf = (e) => e.category || categoryOf(e.event_type);
@@ -361,6 +363,9 @@ const DAOGovernanceScreen = () => {
           </View>
         }
       />
+
+      {/* Donation jar: anyone can tip SempaiHQ */}
+      <DonationJar />
 
       {/* Category tabs */}
       <View>

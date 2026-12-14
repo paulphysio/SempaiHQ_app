@@ -17,6 +17,7 @@ import {
   SKR_DECIMALS,
 } from '../constants';
 import { toast } from '../components/Toast';
+import { readerAction } from '../services/readerActions';
 import { GelModal } from '../components/gel/GelKit';
 
 const connection = new Connection(RPC_URL, 'confirmed');
@@ -165,6 +166,14 @@ const BadgesScreen = () => {
 
   const fetchUserBadges = useCallback(async () => {
     if (!user?.id) return;
+    // The server sees everything (all linked wallets, badges bought as writer subscriptions,
+    // pioneer badges for wallet sign-ins). Falls back to direct reads if it isn't reachable.
+    const res = await readerAction('my_badges');
+    if (res.ok && Array.isArray(res.badges)) {
+      if (res.writers) setWriterNameByIdState((prev) => ({ ...prev, ...res.writers }));
+      setUserBadges(res.badges);
+      return;
+    }
     try {
       const { data, error } = await supabase
         .from('user_badges')
@@ -617,6 +626,9 @@ const BadgesScreen = () => {
         {writerNameById[item.badges?.writer_id] || 'Writer'}
       </Text>
       <Text style={styles.mineDesc}>{item.badges?.description}</Text>
+      {item.expires_at && new Date(item.expires_at) < new Date() ? (
+        <Text style={[styles.mineDesc, { opacity: 0.6 }]}>Expired</Text>
+      ) : null}
     </View>
   );
 

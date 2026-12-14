@@ -1018,8 +1018,8 @@ const CreatorsProfileScreen = () => {
           <Text style={styles.placeholder}>No social links added</Text>
         )}
 
-        {/* the wallet row is only shown to the owner — visitors see the username, never the address */}
-        {isOwnProfile && shortWallet ? (
+        {/* tipping wallet: shown shortened (never the full address); copy gives the full one for tips */}
+        {shortWallet ? (
           <View style={styles.walletRow}>
             <View style={styles.walletLeft}>
               <FontAwesome5 name="wallet" size={14} color={palette.gold} />

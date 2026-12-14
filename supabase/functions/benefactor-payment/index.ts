@@ -83,11 +83,18 @@ serve(withCors(async (req) => {
       throw new Error("Missing required fields (writerId, signature, userPublicKey)");
     }
 
-    // Fetch user data and verify wallet address matches
-    const userResult = await supabaseAdmin.from("users").select("id, wallet_address").eq("email", user.email).maybeSingle();
-    const userData = throwOnError(userResult);
-    if (!userData) throw new Error(`User not found for email ${user.email}`);
-    if (userData.wallet_address !== userPublicKey) throw new Error("Wallet address does not match authenticated user");
+    // The buyer's account: by sign-in id (wallet sign-ins have no email), then by email
+    let userData: any = throwOnError(await supabaseAdmin.from("users").select("id, wallet_address").eq("id", user.id).maybeSingle());
+    if (!userData && user.email) {
+      userData = throwOnError(await supabaseAdmin.from("users").select("id, wallet_address").eq("email", user.email).maybeSingle());
+    }
+    if (!userData) throw new Error("Account not found — please sign in again");
+    // The paying wallet must be this account's main wallet or one linked to it
+    if (userData.wallet_address !== userPublicKey) {
+      const { data: link } = await supabaseAdmin.from("user_wallets").select("address")
+        .eq("user_id", userData.id).eq("address", userPublicKey).maybeSingle();
+      if (!link) throw new Error("Wallet address does not match authenticated user");
+    }
 
     // Use writerId from request, or derive from novelId for backward compatibility
     let finalWriterId = writerId;
@@ -105,7 +112,11 @@ serve(withCors(async (req) => {
     let finalBadgeId = badgeId;
     let tier: { price: number; chapters: number; name: string; durationDays: number };
 
-    if (badgeId) {
+    // Writers without their own badges show built-in ones ("default-silver-<writer>"); those aren't
+    // rows yet, so they go by planType and get a real badges row once paid (below).
+    const isRealBadge = !!badgeId && !String(badgeId).startsWith("default-");
+    if (!isRealBadge) finalBadgeId = null;
+    if (isRealBadge) {
       const badgeResult = await supabaseAdmin.from("badges").select("id, type, price, writer_id").eq("id", badgeId).maybeSingle();
       const badge = throwOnError(badgeResult);
       if (!badge) throw new Error("Badge not found");
@@ -206,13 +217,29 @@ serve(withCors(async (req) => {
       throw new Error(`Failed to record subscription: ${subscriptionError.message}`);
     }
 
-    // Record badge purchase if badgeId is provided
-    if (badgeId) {
+    // A built-in badge gets its real row the first time anyone buys it from this writer
+    if (!finalBadgeId) {
+      const { data: found } = await supabaseAdmin.from("badges").select("id")
+        .eq("writer_id", finalWriterId).eq("type", finalPlanType).limit(1).maybeSingle();
+      if (found) finalBadgeId = found.id;
+      else {
+        const { data: made, error: makeErr } = await supabaseAdmin.from("badges").insert({
+          name: `${tier.name} Badge`,
+          description: tier.chapters >= 999 ? "Unlock all chapters" : `Unlock ${tier.chapters} chapters`,
+          type: finalPlanType, price: tier.price, writer_id: finalWriterId,
+        }).select("id").single();
+        if (makeErr) console.warn("[benefactor-payment] Could not create badge row:", makeErr.message);
+        else finalBadgeId = made.id;
+      }
+    }
+
+    // Record the badge so it shows in My badges
+    if (finalBadgeId) {
       const { error: badgeError } = await supabaseAdmin
         .from("user_badges")
         .insert({
           user_id: userData.id,
-          badge_id: badgeId,
+          badge_id: finalBadgeId,
           acquired_at: new Date().toISOString(),
         });
 
@@ -220,7 +247,7 @@ serve(withCors(async (req) => {
         console.warn("[benefactor-payment] Failed to record badge purchase:", badgeError.message);
         // Don't fail the transaction if badge recording fails
       } else {
-        console.log("[benefactor-payment] Badge recorded:", badgeId);
+        console.log("[benefactor-payment] Badge recorded:", finalBadgeId);
       }
     }
 
