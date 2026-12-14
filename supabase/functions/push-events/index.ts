@@ -93,7 +93,7 @@ type MoneyRule = {
 
 // Sent from the phone (reader-actions → money_event): the server checked the transaction is the
 // caller's own, and sets meta.verified_to only when that wallet really received tokens in it.
-const CLIENT_TYPES = new Set(['token_send', 'jupiter_swap', 'creator_tip', 'cashout_link', 'cashout_cancel', 'wallet_move', 'dapp_tx', 'transfer']);
+const CLIENT_TYPES = new Set(['token_send', 'jupiter_swap', 'creator_tip', 'chapter_tip', 'hq_donation', 'cashout_link', 'cashout_cancel', 'wallet_move', 'dapp_tx', 'transfer']);
 
 function fmtAmount(amount: unknown, asset: unknown) {
   const n = Number(amount);
@@ -143,6 +143,10 @@ const MONEY_RULES: Record<string, MoneyRule> = {
   creator_tip: {
     receipt: (c) => R('Tip sent 🎁', `You tipped ${c.other?.name || 'a creator'} ${c.amt}.`, false, toDao('creators')),
     other: (c) => R('🎁 You got a tip!', `${c.actor?.name || 'Someone'} tipped you ${c.amt}.`, true, toDao('creators')),
+  },
+  chapter_tip: {
+    receipt: (c) => R('Tip sent ☕', `You bought ${c.other?.name || 'the author'} a coffee — ${c.amt}.`, false, toDao('creators')),
+    other: (c) => R('☕ Coffee & donuts incoming!', `${c.actor?.name || 'Someone'} tipped you ${c.amt} for ${c.r.title.replace(/^Tip for /, '') || 'a chapter'}.`, true, toDao('creators')),
   },
   pioneer_badge: {
     receipt: (c) => R("🚩 You're a Pioneer!", `You were the first to pay ${c.other?.name || 'this creator'} — the Pioneer badge is yours.`, true, toDao('creators')),

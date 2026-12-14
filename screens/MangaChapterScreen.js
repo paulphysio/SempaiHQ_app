@@ -53,6 +53,7 @@ import {
 } from '../constants';
 import bs58 from 'bs58';
 import MangaCommentSection from '../components/MangaCommentSection';
+import ChapterTipJar from '../components/ChapterTipJar';
 import { useTheme } from '../context/ThemeContext';
 import pioneerBadge from '../assets/badges/pioneer.webp';
 import {
@@ -1796,6 +1797,11 @@ const MangaChapterScreen = () => {
             />
           </View>
         </Glass>
+      ) : null}
+      {!fullscreen && !isLocked && manga?.user_id ? (
+        <View style={{ paddingHorizontal: 16 }}>
+          <ChapterTipJar writerId={manga.user_id} chapterKey={`manga:${mangaId}:${chapterId}`} chapterLabel={`${manga?.title || 'Manga'} · chapter`} />
+        </View>
       ) : null}
       {fullscreen ? null : (
         <MangaCommentSection

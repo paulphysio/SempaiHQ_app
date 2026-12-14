@@ -146,6 +146,14 @@ const GlobalNavbar = () => {
 
         <View style={styles.actions}>
           <GelOrb
+            icon="fire-alt"
+            size={36}
+            tone={colors.accent}
+            onPress={() => navigation.navigate('Feed')}
+            label="Open Crazy Corner"
+            breathe={false}
+          />
+          <GelOrb
             icon={isDark ? 'sun' : 'moon'}
             size={36}
             tone={isDark ? colors.gold : undefined}

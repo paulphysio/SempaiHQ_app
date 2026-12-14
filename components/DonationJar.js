@@ -42,7 +42,7 @@ const QUICK = { SOL: ['0.05', '0.1', '0.5', '1'], USDC: ['5', '10', '25', '100']
 const money = (n) => `$${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: n >= 100 ? 0 : 2 })}`;
 
 /* ── the jar ──────────────────────────────────────────────────────────── */
-function Jar({ fill, size = 1, burst = 0 }) {
+export function Jar({ fill, size = 1, burst = 0 }) {
   const reduce = useReduceMotion();
   const level = useRef(new Animated.Value(0)).current;
   const coins = useRef([0, 1, 2].map(() => new Animated.Value(0))).current;

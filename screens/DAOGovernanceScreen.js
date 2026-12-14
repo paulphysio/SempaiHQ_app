@@ -52,6 +52,7 @@ const TYPE_META = {
   badge_purchase:        { icon: 'award',           label: 'Badge' },
   writer_subscription:   { icon: 'heart',           label: 'Writer subscription' },
   creator_tip:           { icon: 'gift',            label: 'Tip' },
+  chapter_tip:           { icon: 'mug-hot',         label: 'Chapter tip' },
   pioneer_badge:         { icon: 'flag',            label: 'Pioneer' },
   seeker_badge:          { icon: 'binoculars',      label: 'Seeker' },
   held_earnings_paid:    { icon: 'hand-holding-usd', label: 'Held earnings paid' },
@@ -89,7 +90,7 @@ const TYPE_META = {
 function categoryOf(t = '') {
   if (t.startsWith('points_')) return 'points';
   if (['chapter_unlock', 'manga_unlock', 'manga_subscription', 'ad_unlock', 'hq_pass'].includes(t)) return 'reading';
-  if (['badge_purchase', 'writer_subscription', 'creator_tip', 'pioneer_badge', 'seeker_badge', 'held_earnings_paid'].includes(t)) return 'creators';
+  if (['badge_purchase', 'writer_subscription', 'creator_tip', 'chapter_tip', 'pioneer_badge', 'seeker_badge', 'held_earnings_paid'].includes(t)) return 'creators';
   if (t.startsWith('bazaar_')) return 'bazaar';
   if (t.startsWith('kaiji_')) return 'kaiji';
   if (['token_send', 'jupiter_swap', 'cashout_link', 'cashout_cancel', 'wallet_move', 'dapp_tx', 'transfer'].includes(t)) return 'wallet';

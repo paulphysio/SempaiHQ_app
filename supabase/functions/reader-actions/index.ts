@@ -209,7 +209,7 @@ async function verifiedUsdReceived(signature: string, payer: string, authorWalle
 // What the phone may add to the DAO money feed itself (its own wallet moves).
 const PHONE_EVENT_TYPES = new Set([
   "token_send", "jupiter_swap", "creator_tip", "cashout_link", "cashout_cancel", "wallet_move", "dapp_tx", "transfer",
-  "hq_donation",
+  "hq_donation", "chapter_tip",
 ]);
 // Donations to SempaiHQ (DAO Governance donation jar) must land in this wallet
 const HQ_TREASURY = "71fLWcS1rvkfyYZvBjHUwHZQbcenk5Bdj2ebXBsgfZzD";
@@ -457,10 +457,11 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     const extra: Record<string, unknown> = kind === "novel"
       ? { novel_id: contentId, novel_title: content.title, ...(p.chapter != null ? { chapter: clip(p.chapter, 20) } : {}) }
       : { manga_id: contentId };
-    await insertNotifications(targets.map((id) => ({ user_id: id, type, message, is_read: false, ...extra })));
-
     // Push "tap to open" data: only known keys, and the title id always comes from the server.
     const d = (p.data && typeof p.data === "object") ? p.data : {};
+    const bellData = d.chapterId != null ? { data: { type, chapterId: clip(d.chapterId, 40) } } : {};
+    await insertNotifications(targets.map((id) => ({ user_id: id, type, message, is_read: false, ...extra, ...bellData })));
+
     const pushData: Record<string, string> = { type };
     if (kind === "novel") pushData.novelId = contentId; else pushData.mangaId = contentId;
     if (d.chapterId != null) pushData.chapterId = clip(d.chapterId, 40);
@@ -768,7 +769,8 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
       if (counterparty !== HQ_TREASURY) throw new Refuse("Donations go to the SempaiHQ treasury");
       if (!receivedBy(tx, HQ_TREASURY)) throw new Refuse("The treasury didn't receive this donation");
     }
-    if ((eventType === "token_send" || eventType === "creator_tip" || eventType === "hq_donation") && counterparty && !myWallets.has(counterparty)) {
+    if (eventType === "chapter_tip" && (!counterparty || !receivedBy(tx, counterparty))) throw new Refuse("The writer didn't receive this tip");
+    if ((eventType === "token_send" || eventType === "creator_tip" || eventType === "hq_donation" || eventType === "chapter_tip") && counterparty && !myWallets.has(counterparty)) {
       const got = receivedBy(tx, counterparty);
       if (got) {
         asset = got.asset;
@@ -792,7 +794,7 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
       detail: clip(p.detail || "", 240),
       tx_sig: sig,
       meta: Object.keys(meta).length ? meta : null,
-      ...(eventType === "hq_donation" ? { category: "treasury" } : {}),
+      ...(eventType === "hq_donation" ? { category: "treasury" } : eventType === "chapter_tip" ? { category: "creators" } : {}),
     });
     return { logged: true };
   },

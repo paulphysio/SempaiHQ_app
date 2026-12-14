@@ -32,6 +32,7 @@ import {
   SITE_API,
 } from '../constants';
 import CommentSection from '../components/Comments/CommentSection';
+import ChapterTipJar from '../components/ChapterTipJar';
 import UBBadge from '../components/UBBadge';
 import AutopaySettings from '../components/AutopaySettings';
 import { CardStyleInterpolators } from '@react-navigation/stack';
@@ -3098,6 +3099,10 @@ const ChapterScreen = () => {
         <View style={rs.endLine} />
       </View>
       <Text style={rs.endText}>End of chapter {chapterNumber}</Text>
+
+      {!offlineMode && novel?.user_id ? (
+        <ChapterTipJar writerId={novel.user_id} chapterKey={`novel:${novelId}:${chapterId}`} chapterLabel={`${novel?.title || 'Novel'} · Chapter ${chapterNumber}`} />
+      ) : null}
 
       <View style={kit.actions}>
         {prevChapter !== null ? (

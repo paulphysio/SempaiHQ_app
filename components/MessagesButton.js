@@ -86,13 +86,44 @@ const FILTERS = [
   { key: 'announcements', label: 'Announcements' },
 ];
 
+/**
+ * Where tapping a notification goes: [route, params, label] — or null when it isn't about anything to open.
+ * Chapter notices open the chapter itself; likes/replies the post; follows the profile; money the DAO tab.
+ */
+export const targetOf = (msg) => {
+  if (!msg || msg.kind === 'announcement') return null;
+  const d = msg.data || {};
+  if (d.postId) return ['Feed', { postId: d.postId }, 'Open post'];
+  if (d.bookId) return ['BazaarBook', { bookId: d.bookId }, 'Open book'];
+  if (d.type === 'dm' && d.userId) return ['Chat', { userId: d.userId }, 'Open chat'];
+  if (d.type === 'community') return ['Chat', { chatId: 'group' }, 'Open Community'];
+  if (d.type === 'kaiji_challenge' && d.challengeId) return ['Kaiji', { challengeId: d.challengeId }, 'Open Kaiji'];
+  if (d.type === 'kaiji_tourney' && d.tourneyId) return ['Kaiji', { tourneyId: d.tourneyId }, 'Open tournament'];
+  if (d.type === 'kaiji') return ['Kaiji', undefined, 'Open Kaiji'];
+  if (d.type === 'rewards') return ['Rewards', undefined, 'Open rewards'];
+  if (d.type === 'admin_payouts' || msg.type === 'rewards_ready') return ['Admin', { tab: 'payouts' }, 'Open payouts'];
+  if (d.type === 'money' || msg.type === 'money') return ['DAOGovernance', { category: d.category || 'all' }, 'View transaction'];
+  if (d.userId) return ['Profile', { userId: d.userId }, 'Open profile'];
+  // novel chapters are keyed "0", "1", …; older notices only stored the chapter number (key + 1)
+  const n = Number(msg.chapter);
+  const chapterKey = d.chapterId != null ? String(d.chapterId) : Number.isFinite(n) && n > 0 ? String(n - 1) : null;
+  if (msg.novel_id && chapterKey != null && ['new_chapter', 'comment', 'reply'].includes(msg.type)) {
+    return ['Chapter', { novelId: msg.novel_id, chapterId: chapterKey }, `Open chapter ${Number(chapterKey) + 1 || ''}`.trim()];
+  }
+  if (msg.manga_id && d.chapterId && msg.type === 'new_chapter') return ['MangaChapter', { mangaId: msg.manga_id, chapterId: d.chapterId }, 'Open chapter'];
+  if (msg.manga_id) return ['MangaDetail', { id: msg.manga_id }, 'Open manga'];
+  if (msg.novel_id) return ['NovelDetail', { id: msg.novel_id }, 'Open novel'];
+  return null;
+};
+
 /* ─────────────────────────── row ─────────────────────────── */
 
 const MessageRow = React.memo(({ msg, onOpen, colors, isDark }) => {
   const c = classify(msg, colors);
   const unread = msg.kind === 'notification' && !msg.is_read;
   const contentTitle = msg.kind === 'announcement' ? msg.title : msg.novel_title;
-  const canOpen = !!(msg.novel_id || msg.manga_id);
+  const target = targetOf(msg);
+  const canOpen = !!target;
   return (
     <Pressable
       onPress={canOpen ? () => onOpen(msg) : undefined}
@@ -124,7 +155,7 @@ const MessageRow = React.memo(({ msg, onOpen, colors, isDark }) => {
         {canOpen ? (
           <View style={rowStyles.openRow}>
             <Text style={[rowStyles.openText, { color: c.tint }]}>
-              {msg.manga_id ? 'Open manga' : 'Open novel'}
+              {target[2]}
             </Text>
             <FontAwesome5 name="arrow-right" size={9} color={c.tint} />
           </View>
@@ -360,16 +391,8 @@ export const MessagesSheet = ({ open, onClose, messages, loading, loaded, isWall
       onClose();
       // Let the sheet start closing before the screen changes.
       setTimeout(() => {
-        const d = msg.data || {};
-        if (d.postId) navigation.navigate('Feed', { postId: d.postId });
-        else if (d.bookId) navigation.navigate('BazaarBook', { bookId: d.bookId });
-        else if (d.type === 'rewards') navigation.navigate('Rewards');
-        else if (d.type === 'kaiji') navigation.navigate('Kaiji');
-        else if (d.type === 'admin_payouts') navigation.navigate('Admin', { tab: 'payouts' });
-        else if (d.type === 'money') navigation.navigate('DAOGovernance', { category: d.category || 'all' });
-        else if (d.userId) navigation.navigate('Profile', { userId: d.userId });
-        else if (msg.manga_id) navigation.navigate('MangaDetail', { id: msg.manga_id });
-        else if (msg.novel_id) navigation.navigate('NovelDetail', { id: msg.novel_id });
+        const t = targetOf(msg);
+        if (t) navigation.navigate(t[0], t[1]);
       }, 120);
     },
     [navigation, onClose]

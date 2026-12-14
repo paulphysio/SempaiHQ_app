@@ -682,7 +682,7 @@ const MangaDashboardScreen = () => {
           body: addedChapters > 1
             ? `${addedChapters} new chapters just dropped.`
             : `Chapter ${chapters.length}${latest?.title ? `: ${latest.title}` : ''} is out now.`,
-          data: { mangaId, type: 'new_chapter' },
+          data: { mangaId, type: 'new_chapter', ...(addedChapters === 1 && latest?.id ? { chapterId: String(latest.id) } : {}) },
           rowFor: (uid) => ({
             user_id: uid,
             manga_id: mangaId,
