@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useCallback, useMemo, useRef } from 'react';
+import ProfileBadges from '../components/ProfileBadges';
 import { publicName } from '../utils/people';
 import { View, Text, ScrollView, Image, ActivityIndicator, Linking, Share, Clipboard, RefreshControl, Animated, Easing } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -442,28 +443,14 @@ const ProfileScreen = () => {
     <MangaPanel palette={palette} isDark={isDark} offset={INK}>
       <View style={styles.panelPad}>
         <SlashBanner title="BADGES" subtitle="称号" palette={palette} />
-        {userBadges.length > 0 ? (
-          <View style={styles.badgeGrid}>
-            {userBadges.map((b, i) => (
-              <StaggerIn key={b.id || i} index={i} base={500} step={70} from={14} reduceMotion={reduceMotion} style={styles.badgeCell}>
-                <View style={[styles.badgeFrame, { transform: [{ rotate: i % 2 ? '4deg' : '-4deg' }] }]}>
-                  {b.type === 'pioneer' || b.type === 'seeker' ? (
-                    <Image source={b.type === 'seeker' ? seekerBadgeImg : pioneerBadgeImg} style={styles.badgeImg} />
-                  ) : b.image_url ? (
-                    <Image source={{ uri: b.image_url }} style={styles.badgeImg} />
-                  ) : (
-                    <FontAwesome5 name="medal" size={26} color={palette.gold} />
-                  )}
-                </View>
-                <Text style={styles.badgeName} numberOfLines={2}>
-                  {b.name}
-                </Text>
-              </StaggerIn>
-            ))}
-          </View>
-        ) : (
-          <Text style={styles.placeholder}>No badges earned yet.</Text>
-        )}
+        <ProfileBadges
+          userId={creatorData?.id}
+          isOwn={isOwnProfile}
+          fallback={userBadges}
+          styles={styles}
+          palette={palette}
+          reduceMotion={reduceMotion}
+        />
       </View>
     </MangaPanel>
   );

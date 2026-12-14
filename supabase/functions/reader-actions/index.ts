@@ -255,6 +255,66 @@ const BORROWS_PER_WEEK = 5;
 // ─── actions ───────────────────────────────────────────────────────────────
 type Ctx = Awaited<ReturnType<typeof caller>>;
 
+/** Every badge a person owns: bought badges, badges bought as writer subscriptions (older built-in
+ *  badges were only recorded there), and pioneer badges — across all of their wallets. */
+async function badgesOf(userId: string, myWallets: Set<string>) {
+  const TIER: Record<string, string> = { blue: "Blue", iron: "Iron", silver: "Silver", gold: "Gold" };
+  const DESC: Record<string, string> = { blue: "Unlock 3 chapters", iron: "Unlock 6 chapters", silver: "Unlock 10 chapters", gold: "Unlock all chapters" };
+  const [{ data: owned }, { data: pioneers }] = await Promise.all([
+    admin.from("user_badges").select("id, badge_id, acquired_at, badges(*)").eq("user_id", userId),
+    admin.from("pioneer_creators").select("creator_id, first_payment_at").eq("user_id", userId),
+  ]);
+  const wallets = [...myWallets].filter(Boolean);
+  const { data: subs } = wallets.length
+    ? await admin.from("writer_subscriptions").select("id, writer_id, plan_type, paid_at, expires_at")
+        .in("benefactor_wallet", wallets).order("paid_at", { ascending: false }).limit(200)
+    : { data: [] as any[] };
+
+  const writerIds = uniq([
+    ...(owned || []).map((b: any) => b.badges?.writer_id),
+    ...(pioneers || []).map((p: any) => p.creator_id),
+    ...(subs || []).map((s: any) => s.writer_id),
+  ].filter(Boolean));
+  const writers: Record<string, string> = {};
+  if (writerIds.length) {
+    const { data: ws } = await admin.from("users").select("id, name, wallet_address").in("id", writerIds);
+    const addressy = /^(?:Reader\s+)?[1-9A-HJ-NP-Za-km-z]{3,8}\s*(?:…|\.\.\.)\s*[1-9A-HJ-NP-Za-km-z]{3,8}$|^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+    (ws || []).forEach((w: any) => {
+      const n = String(w.name || "").trim();
+      const a = String(w.wallet_address || "");
+      writers[w.id] = n && !addressy.test(n) ? n : a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : "Writer";
+    });
+  }
+
+  const out: any[] = [...(owned || [])];
+  const have = new Set(out.map((b: any) => `${b.badges?.writer_id}:${String(b.badges?.type || "").toLowerCase()}`));
+  for (const s of subs || []) {
+    const type = String(s.plan_type || "blue").toLowerCase();
+    const key = `${s.writer_id}:${type}`;
+    if (have.has(key)) continue;
+    have.add(key);
+    out.push({
+      id: `sub-${s.id}`, badge_id: `sub-${s.id}`, acquired_at: s.paid_at, expires_at: s.expires_at,
+      badges: { name: `${TIER[type] || "Writer"} Badge`, description: DESC[type] || "", type, image_url: "local", writer_id: s.writer_id },
+    });
+  }
+  for (const p of pioneers || []) {
+    const who = writers[p.creator_id] || "this writer";
+    out.push({
+      id: `pioneer-${p.creator_id}`, badge_id: `pioneer-${p.creator_id}`, acquired_at: p.first_payment_at,
+      badges: { name: `Pioneer of ${who}`, description: `First reader to support ${who}`, type: "pioneer", image_url: "local", writer_id: p.creator_id },
+    });
+  }
+  out.sort((a, b) => String(b.acquired_at || "").localeCompare(String(a.acquired_at || "")));
+  return { badges: out, writers };
+}
+
+const FEATURED_MAX = 5;
+async function featuredOf(userId: string): Promise<string[]> {
+  const { data } = await admin.from("profile_featured_badges").select("badge_keys").eq("user_id", userId).maybeSingle();
+  return Array.isArray(data?.badge_keys) ? data!.badge_keys.slice(0, FEATURED_MAX).map(String) : [];
+}
+
 const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
   // ── HQ Access Pass ──────────────────────────────────────────────────────
   async hq_pass_status({ user }) {
@@ -678,58 +738,35 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     return { granted: true };
   },
 
-  // Everything for "My badges": bought badges, badges bought as writer subscriptions
-  // (older built-in badges were only recorded there), pioneer badges — across all linked wallets.
+  // Everything for "My badges" (and the 5 I picked for my profile)
   async my_badges({ user, myWallets }) {
-    const TIER: Record<string, string> = { blue: "Blue", iron: "Iron", silver: "Silver", gold: "Gold" };
-    const DESC: Record<string, string> = { blue: "Unlock 3 chapters", iron: "Unlock 6 chapters", silver: "Unlock 10 chapters", gold: "Unlock all chapters" };
-    const [{ data: owned }, { data: pioneers }] = await Promise.all([
-      admin.from("user_badges").select("id, badge_id, acquired_at, badges(*)").eq("user_id", user.id),
-      admin.from("pioneer_creators").select("creator_id, first_payment_at").eq("user_id", user.id),
-    ]);
-    const wallets = [...myWallets].filter(Boolean);
-    const { data: subs } = wallets.length
-      ? await admin.from("writer_subscriptions").select("id, writer_id, plan_type, paid_at, expires_at")
-          .in("benefactor_wallet", wallets).order("paid_at", { ascending: false }).limit(200)
-      : { data: [] as any[] };
+    const [all, featured] = await Promise.all([badgesOf(user.id, myWallets), featuredOf(user.id)]);
+    return { ...all, featured };
+  },
 
-    const writerIds = uniq([
-      ...(owned || []).map((b: any) => b.badges?.writer_id),
-      ...(pioneers || []).map((p: any) => p.creator_id),
-      ...(subs || []).map((s: any) => s.writer_id),
-    ].filter(Boolean));
-    const writers: Record<string, string> = {};
-    if (writerIds.length) {
-      const { data: ws } = await admin.from("users").select("id, name, wallet_address").in("id", writerIds);
-      const addressy = /^(?:Reader\s+)?[1-9A-HJ-NP-Za-km-z]{3,8}\s*(?:…|\.\.\.)\s*[1-9A-HJ-NP-Za-km-z]{3,8}$|^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-      (ws || []).forEach((w: any) => {
-        const n = String(w.name || "").trim();
-        const a = String(w.wallet_address || "");
-        writers[w.id] = n && !addressy.test(n) ? n : a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : "Writer";
-      });
-    }
+  // Someone's badges for their profile page, with the (up to 5) they chose to show first
+  async profile_badges(_ctx, p) {
+    const id = String(p.userId || "");
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) throw new Refuse("Unknown profile");
+    const { data: u } = await admin.from("users").select("id, wallet_address").eq("id", id).maybeSingle();
+    if (!u) throw new Refuse("Unknown profile", 404);
+    const { data: ws } = await admin.from("user_wallets").select("address").eq("user_id", id);
+    const wallets = new Set<string>(uniq([u.wallet_address, ...(ws || []).map((w: any) => w.address)]));
+    const [all, featured] = await Promise.all([badgesOf(id, wallets), featuredOf(id)]);
+    return { ...all, featured };
+  },
 
-    const out: any[] = [...(owned || [])];
-    const have = new Set(out.map((b: any) => `${b.badges?.writer_id}:${String(b.badges?.type || "").toLowerCase()}`));
-    for (const s of subs || []) {
-      const type = String(s.plan_type || "blue").toLowerCase();
-      const key = `${s.writer_id}:${type}`;
-      if (have.has(key)) continue;
-      have.add(key);
-      out.push({
-        id: `sub-${s.id}`, badge_id: `sub-${s.id}`, acquired_at: s.paid_at, expires_at: s.expires_at,
-        badges: { name: `${TIER[type] || "Writer"} Badge`, description: DESC[type] || "", type, image_url: "local", writer_id: s.writer_id },
-      });
-    }
-    for (const p of pioneers || []) {
-      const who = writers[p.creator_id] || "this writer";
-      out.push({
-        id: `pioneer-${p.creator_id}`, badge_id: `pioneer-${p.creator_id}`, acquired_at: p.first_payment_at,
-        badges: { name: `Pioneer of ${who}`, description: `First reader to support ${who}`, type: "pioneer", image_url: "local", writer_id: p.creator_id },
-      });
-    }
-    out.sort((a, b) => String(b.acquired_at || "").localeCompare(String(a.acquired_at || "")));
-    return { badges: out, writers };
+  // Pick up to 5 of my own badges to show first on my profile
+  async set_featured_badges({ user, myWallets }, p) {
+    const want = uniq((Array.isArray(p.keys) ? p.keys : []).map((k: unknown) => String(k).slice(0, 80)));
+    if (want.length > FEATURED_MAX) throw new Refuse(`Pick up to ${FEATURED_MAX} badges`);
+    const { badges } = await badgesOf(user.id, myWallets);
+    const mine = new Set(badges.map((b: any) => String(b.id)));
+    const keys = want.filter((k: string) => mine.has(k));
+    const { error } = await admin.from("profile_featured_badges")
+      .upsert({ user_id: user.id, badge_keys: keys, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
+    if (error) throw new Error(error.message);
+    return { featured: keys };
   },
 
   // Only logged for a real transaction signed by one of the caller's wallets.
