@@ -20,6 +20,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 import { supabase } from '../services/supabaseClient';
 import { useTheme } from '../context/ThemeContext';
+import { namesFor, looksLikeAddress, scrubAddresses, shortAddress, useIsSuperuser } from '../utils/people';
 
 const PAGE_SIZE = 40;
 const SOLSCAN = 'https://solscan.io/tx/';
@@ -111,10 +112,8 @@ function timeAgo(iso) {
   return `${Math.floor(s / 86400)}d ago`;
 }
 
-function shortAddr(addr) {
-  if (!addr || typeof addr !== 'string') return '';
-  return addr.length > 12 ? `${addr.slice(0, 4)}…${addr.slice(-4)}` : addr;
-}
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isKey = (v) => typeof v === 'string' && (looksLikeAddress(v) || UUID_RE.test(v));
 
 function formatAmount(amount, asset) {
   if (amount == null) return asset === 'BADGE' ? 'Badge' : '';
@@ -254,8 +253,27 @@ const DAOGovernanceScreen = () => {
     };
   }, [livePulse]);
 
+  // Who did what is shown by username, never by wallet address.
+  const [names, setNames] = useState({});
+  useEffect(() => {
+    const keys = events.flatMap((e) => [e.wallet, e.counterparty, e.user_id, e.recipient_user_id]).filter((k) => isKey(k) && !(k in names));
+    if (!keys.length) return undefined;
+    let alive = true;
+    namesFor(keys).then((found) => {
+      if (!alive) return;
+      setNames((cur) => {
+        const next = { ...cur };
+        keys.forEach((k) => { next[k] = found[k]?.name || null; });
+        return next;
+      });
+    });
+    return () => { alive = false; };
+  }, [events]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Transactions open on Solscan for admins only; everyone else can read and scroll the feed.
+  const isAdmin = useIsSuperuser();
   const openTx = (sig) => {
-    if (sig) Linking.openURL(SOLSCAN + sig).catch(() => {});
+    if (isAdmin && sig) Linking.openURL(SOLSCAN + sig).catch(() => {});
   };
 
   const active = CAT[tab];
@@ -273,14 +291,20 @@ const DAOGovernanceScreen = () => {
     const meta = typeMeta(item);
     const isOut = item.direction === 'out';
     const amountText = formatAmount(item.amount, item.asset);
-    const who = shortAddr(item.wallet);
-    const to = item.counterparty && item.counterparty !== item.wallet
-      ? (item.counterparty.length > 20 ? shortAddr(item.counterparty) : item.counterparty)
+    const who = (item.wallet && names[item.wallet]) || (item.user_id && names[item.user_id]) || (item.wallet && looksLikeAddress(item.wallet) ? shortAddress(item.wallet) : item.user_id ? 'Reader' : '');
+    const cp = item.counterparty && item.counterparty !== item.wallet ? item.counterparty : null;
+    // a counterparty that isn't anyone's account shows as its shortened address
+    const to = cp
+      ? isKey(cp)
+        ? names[cp] || (item.recipient_user_id && names[item.recipient_user_id]) || (looksLikeAddress(cp) ? shortAddress(cp) : '')
+        : cp
       : '';
+    const canOpen = isAdmin && !!item.tx_sig;
     return (
       <TouchableOpacity
         style={styles.row}
-        activeOpacity={item.tx_sig ? 0.7 : 1}
+        activeOpacity={canOpen ? 0.7 : 1}
+        disabled={!canOpen}
         onPress={() => openTx(item.tx_sig)}
       >
         <View style={[styles.iconWrap, { backgroundColor: meta.color + '22', borderColor: meta.color + '55' }]}>
@@ -288,14 +312,14 @@ const DAOGovernanceScreen = () => {
         </View>
         <View style={styles.rowMain}>
           <View style={styles.rowTop}>
-            <Text style={styles.rowTitle} numberOfLines={1}>{item.title || meta.label}</Text>
+            <Text style={styles.rowTitle} numberOfLines={1}>{scrubAddresses(item.title) || meta.label}</Text>
             {amountText ? (
               <Text style={[styles.rowAmount, { color: catOf(item) === 'points' ? meta.color : isOut ? '#ff6b6b' : '#44ff88' }]}>
                 {amountText === 'Free' || amountText === 'Badge' ? amountText : `${isOut ? '−' : '+'}${amountText}`}
               </Text>
             ) : null}
           </View>
-          {item.detail ? <Text style={styles.rowDetail} numberOfLines={1}>{item.detail}</Text> : null}
+          {item.detail ? <Text style={styles.rowDetail} numberOfLines={1}>{scrubAddresses(item.detail)}</Text> : null}
           <View style={styles.rowBottom}>
             <View style={[styles.typePill, { borderColor: meta.color + '66', backgroundColor: meta.color + '18' }]}>
               <Text style={[styles.typePillText, { color: meta.color }]}>{tab === 'all' ? `${CAT[catOf(item)]?.label || 'Other'} · ${meta.label}` : meta.label}</Text>
@@ -309,7 +333,7 @@ const DAOGovernanceScreen = () => {
             <Text style={styles.rowUsd}>≈ ${Number(item.usd_value).toFixed(2)}</Text>
           )}
         </View>
-        {item.tx_sig ? <Icon name="external-link-alt" size={10} color={colors.textMuted} style={{ marginLeft: 8 }} /> : null}
+        {canOpen ? <Icon name="external-link-alt" size={10} color={colors.textMuted} style={{ marginLeft: 8 }} /> : null}
       </TouchableOpacity>
     );
   };

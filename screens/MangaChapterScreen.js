@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useContext, useMemo, useRef } from 'react';
+import { publicName } from '../utils/people';
 import ShareSheet from '../components/ShareSheet';
 import {
   View,
@@ -1995,10 +1996,8 @@ const MangaChapterScreen = () => {
         <Glass style={{ marginBottom: space.lg }}>
           <SectionHeader title="ATA Details" icon="code" />
           <View style={{ backgroundColor: colors.bgCard, padding: space.md, borderRadius: radius.md, marginTop: space.sm }}>
-            <Text style={[type.caption, { color: colors.textMute, marginBottom: space.xs }]}>Writer Wallet:</Text>
-            <Text style={[type.body, { fontFamily: 'monospace', marginBottom: space.sm }]}>{mangaOwner?.wallet_address?.slice(0, 8)}...</Text>
-            <Text style={[type.caption, { color: colors.textMute, marginBottom: space.xs }]}>ATA Address:</Text>
-            <Text style={[type.body, { fontFamily: 'monospace', marginBottom: space.sm }]}>{writerAtaAddress?.slice(0, 8)}...</Text>
+            <Text style={[type.caption, { color: colors.textMute, marginBottom: space.xs }]}>Artist:</Text>
+            <Text style={[type.body, { marginBottom: space.sm }]}>{publicName(mangaOwner, 'The artist')}</Text>
             <Text style={[type.caption, { color: colors.textMute, marginBottom: space.xs }]}>Funding Cost:</Text>
             <Text style={[type.body, { fontFamily: 'monospace' }]}>~0.002 SOL</Text>
           </View>

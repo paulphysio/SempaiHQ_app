@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useRef, useMemo } from 'react';
+import { publicName } from '../../utils/people';
 import {
   View,
   Text,
@@ -278,10 +279,10 @@ export const getCommentSectionStyles = (c) => StyleSheet.create({
   },
 });
 
+// a username (never a wallet address); long names are trimmed
 const formatUsername = (username) => {
-  if (!username) return 'Anonymous';
-  if (username.length > 15) return `${username.slice(0, 2)}**${username.slice(-2)}`;
-  return username;
+  const n = publicName(username);
+  return n.length > 22 ? `${n.slice(0, 21)}…` : n;
 };
 
 const Comment = ({
@@ -629,8 +630,7 @@ const CommentSection = ({ novelId, chapter }) => {
           ? 12
           : 10;
 
-      const username =
-        user.name || activePublicKey.toString().slice(0, 6) + '...' + activePublicKey.toString().slice(-4);
+      const username = publicName(user); // never the wallet address
       const { data: comment, error: commentError } = await supabase
         .from('comments')
         .insert([

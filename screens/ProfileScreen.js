@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useCallback, useMemo, useRef } from 'react';
+import { publicName } from '../utils/people';
 import { View, Text, ScrollView, Image, ActivityIndicator, Linking, Share, Clipboard, RefreshControl, Animated, Easing } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -259,7 +260,7 @@ const ProfileScreen = () => {
   };
 
   // ------------------------------------------------------------------ derived
-  const displayName = creatorData?.name || 'Reader';
+  const displayName = publicName(creatorData); // never a wallet address
   const shortWallet = creatorData?.wallet_address
     ? `${creatorData.wallet_address.slice(0, 6)}...${creatorData.wallet_address.slice(-4)}`
     : '';

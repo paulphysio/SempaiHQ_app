@@ -1,3 +1,4 @@
+import { publicName } from '../utils/people';
 /**
  * Advanced Charting service for data visualization
  * Provides chart data preparation and formatting for mobile charts
@@ -99,7 +100,7 @@ export const prepareLeaderboardData = (leaderboard) => {
     const chartData = leaderboard
       .slice(0, 10) // Top 10
       .map((item, index) => ({
-        label: item.name || item.wallet_address?.slice(0, 6) + '...' || `User ${index + 1}`,
+        label: publicName(item, `Reader ${index + 1}`), // never a wallet address
         value: item.score || item.points || item.pages_read || 0,
         rank: index + 1
       }));

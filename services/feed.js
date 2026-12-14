@@ -1,5 +1,6 @@
 import { supabase } from './supabaseClient';
 import { readImageBytes } from '../utils/imageUpload';
+import { publicName } from '../utils/people';
 
 /*
  * Crazy Corner data. Everything runs as the signed-in person (the database
@@ -154,12 +155,8 @@ export function xShareUrl(text, url = `${SITE_URL}/feed`) {
   return `https://x.com/intent/post?text=${encodeURIComponent(body)}&url=${encodeURIComponent(url)}`;
 }
 
-/** Display name: real name, or a short wallet when the name is a wallet. */
-export const displayName = (u) => {
-  const n = (u?.name || '').trim();
-  if (!n) return 'Reader';
-  return n.length > 30 && !/\s/.test(n) ? `${n.slice(0, 4)}…${n.slice(-4)}` : n;
-};
+/** Display name: the person's username — never a wallet address. */
+export const displayName = (u) => publicName(u);
 
 /** X-style time: now · 5m · 3h · 2d · Nov 5 · Nov 5, 2025 */
 export function shortTime(iso) {

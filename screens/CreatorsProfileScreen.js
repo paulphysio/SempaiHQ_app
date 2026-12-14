@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useCallback, useMemo, useRef } from 'react';
+import { publicName } from '../utils/people';
 import { View, Text, Image, TouchableOpacity, ScrollView, Linking, ActivityIndicator, Animated, Easing, TextInput, RefreshControl, Clipboard, Share } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -713,7 +714,7 @@ const CreatorsProfileScreen = () => {
   }, [selectedBadge, selectedCurrency, wallet, signAndSendTransaction, id, activeWalletAddress, solPrice, fetchWriterBadges]);
 
   // ------------------------------------------------------------------ derived
-  const displayName = creatorData?.name || creatorData?.wallet_address?.slice(0, 8) || 'Unknown';
+  const displayName = publicName(creatorData, 'Creator'); // never a wallet address
   const shortWallet = creatorData?.wallet_address
     ? `${creatorData.wallet_address.slice(0, 6)}...${creatorData.wallet_address.slice(-4)}`
     : '';
@@ -1017,7 +1018,8 @@ const CreatorsProfileScreen = () => {
           <Text style={styles.placeholder}>No social links added</Text>
         )}
 
-        {shortWallet ? (
+        {/* the wallet row is only shown to the owner — visitors see the username, never the address */}
+        {isOwnProfile && shortWallet ? (
           <View style={styles.walletRow}>
             <View style={styles.walletLeft}>
               <FontAwesome5 name="wallet" size={14} color={palette.gold} />
@@ -1240,7 +1242,7 @@ const CreatorsProfileScreen = () => {
           value={tipAmount}
           onChangeText={setTipAmount}
           editable={!tipSending}
-          hint={`${tipCurrency} → ${creatorData?.wallet_address ? `${creatorData.wallet_address.slice(0, 6)}…${creatorData.wallet_address.slice(-4)}` : 'creator wallet'}`}
+          hint={`${tipCurrency} → ${displayName}`}
           style={{ marginTop: 12 }}
         />
       </GelModal>

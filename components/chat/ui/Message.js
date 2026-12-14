@@ -12,6 +12,7 @@ import { resolveMedia, signedUrl, fmtSize } from '../../../services/chatMedia';
 import { haptic } from '../../../services/chatNative';
 import { VoicePlayer, VideoBlock } from '../VoiceKit';
 import { toast } from '../../Toast';
+import { publicName } from '../../../utils/people';
 
 /*
  * One message, Telegram-clean:
@@ -19,11 +20,8 @@ import { toast } from '../../Toast';
  *   last line, reactions inside the bubble, swipe right to reply (native
  *   thread), tap / long-press / double-tap handled by the screen.
  */
-export const nameOf = (u) => {
-  const n = (u?.name || '').trim();
-  if (!n) return 'Reader';
-  return n.length > 30 && !/\s/.test(n) ? `${n.slice(0, 4)}…${n.slice(-4)}` : n;
-};
+// a person's username; never their wallet address
+export const nameOf = (u) => publicName(u);
 export const clock = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 export const dayLabel = (iso) => {
   const d = new Date(iso);

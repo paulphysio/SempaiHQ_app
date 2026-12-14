@@ -804,7 +804,10 @@ async function userByWallet(wallet: string) {
   return u2?.[0] ?? null;
 }
 
-const shortWallet = (w: string) => `${w.slice(0, 4)}…${w.slice(-4)}`;
+// Players are shown by username, never by wallet address; no username → "Kaiji player".
+// no username → shortened wallet ("7xKX…gAsU"), never the full address
+const playerName = (w: string) => (w && w.length > 12 ? `${w.slice(0, 4)}…${w.slice(-4)}` : 'Kaiji player');
+const ADDRESSY = /^(?:Reader\s+)?[1-9A-HJ-NP-Za-km-z]{3,8}\s*(?:…|\.\.\.)\s*[1-9A-HJ-NP-Za-km-z]{3,8}$|^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 const tokens = (units: bigint | string | number) => {
   const v = Number(units) / 10 ** cfg().decimals;
   return Number.isInteger(v) ? String(v) : v.toFixed(2).replace(/\.?0+$/, '');
@@ -832,7 +835,7 @@ async function notifyChallenge(m: any) {
     if (!ids.size) return;
 
     const rec = await recordOf(m.wallet_a);
-    const who = me?.name && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(me.name) ? me.name : shortWallet(m.wallet_a);
+    const who = displayName(me, m.wallet_a);
     const mins = Math.round(RULES.challengeSeconds / 60);
     const title = `⚔️ Kaiji challenge · ${tokens(m.wager)} SKR`;
     const body = `${who} (${rec.wins}W–${rec.losses}L) wants a match. First to accept plays — ${mins} min.`;
@@ -873,7 +876,7 @@ async function challengeInfo(id: string) {
     expiresAt: m.expires_at,
     challenger: {
       wallet: m.wallet_a,
-      name: me?.name && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(me.name) ? me.name : shortWallet(m.wallet_a),
+      name: displayName(me, m.wallet_a),
       image: me?.image ?? null,
     },
     record: await recordOf(m.wallet_a),
@@ -885,7 +888,10 @@ async function challengeInfo(id: string) {
 // open games (challenges + quick matches waiting for an opponent), tournaments, live matches and the
 // latest results. Plus a per-wallet match log. Public data only: no secrets, no picks.
 const BASE58 = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
-const displayName = (u: any, w: string) => (u?.name && !BASE58.test(u.name) ? u.name : shortWallet(w));
+function displayName(u: any, w: string) {
+  const n = String(u?.name ?? '').trim();
+  return n && !ADDRESSY.test(n) ? n : playerName(w);
+}
 
 /** Name + picture for many wallets at once (main wallet or a linked one). */
 async function peopleFor(wallets: string[]) {
@@ -907,7 +913,7 @@ async function peopleFor(wallets: string[]) {
       if (u) out[l.address] = { wallet: l.address, name: displayName(u, l.address), image: u.image ?? null };
     });
   }
-  list.forEach((w) => { if (!out[w]) out[w] = { wallet: w, name: shortWallet(w), image: null }; });
+  list.forEach((w) => { if (!out[w]) out[w] = { wallet: w, name: playerName(w), image: null }; });
   return out;
 }
 
@@ -921,7 +927,7 @@ async function recordsFor(wallets: string[]) {
   const { data } = await db()
     .from('kaiji_matches')
     .select('wallet_a, wallet_b, winner, outcome')
-    .eq('status', 'settled').in('outcome', ['win', 'draw'])
+    .eq('status', 'settled').neq('mint', LOADTEST_MINT).in('outcome', ['win', 'draw'])
     .or(`wallet_a.in.${inList},wallet_b.in.${inList}`)
     .limit(10000);
   for (const m of data ?? []) {
@@ -942,16 +948,16 @@ const LOBBY_COLS = 'id, mode, status, wager, wallet_a, wallet_b, wins_a, wins_b,
 async function lobby() {
   const nowMs = Date.now();
   const [waitingQ, liveQ, recentQ, tOpenQ, tRunQ] = await Promise.all([
-    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'waiting').is('tourney_id', null)
+    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'waiting').is('tourney_id', null).neq('mint', LOADTEST_MINT)
       .gt('created_at', iso(-Math.max(RULES.challengeSeconds, RULES.waitingSeconds) * 1000 - 60_000))
       .order('created_at', { ascending: false }).limit(40),
-    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'active').order('updated_at', { ascending: false }).limit(30),
-    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'settled').in('outcome', ['win', 'draw'])
+    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'active').neq('mint', LOADTEST_MINT).order('updated_at', { ascending: false }).limit(30),
+    db().from('kaiji_matches').select(LOBBY_COLS).eq('status', 'settled').neq('mint', LOADTEST_MINT).in('outcome', ['win', 'draw'])
       .order('updated_at', { ascending: false }).limit(30),
     db().from('kaiji_tourneys').select('id, size, entry, status, round, expires_at, created_at, kaiji_tourney_players(wallet, left_at)')
-      .eq('status', 'open').gt('expires_at', iso()).order('created_at'),
+      .eq('status', 'open').neq('mint', LOADTEST_MINT).gt('expires_at', iso()).order('created_at'),
     db().from('kaiji_tourneys').select('id, size, entry, status, round, started_at, created_at, kaiji_tourney_players(wallet, left_at, eliminated_round)')
-      .eq('status', 'running').order('started_at', { ascending: false }).limit(10),
+      .eq('status', 'running').neq('mint', LOADTEST_MINT).order('started_at', { ascending: false }).limit(10),
   ]);
 
   // a quick match waits RULES.waitingSeconds from creation; a challenge until its expires_at
@@ -963,7 +969,7 @@ async function lobby() {
   const recent = recentQ.data ?? [];
   const wallets = [...waiting, ...live, ...recent].flatMap((m: any) => [m.wallet_a, m.wallet_b]);
   const [people, records] = await Promise.all([peopleFor(wallets), recordsFor(waiting.map((m: any) => m.wallet_a))]);
-  const who = (w: string | null) => (w ? people[w] ?? { wallet: w, name: shortWallet(w), image: null } : null);
+  const who = (w: string | null) => (w ? people[w] ?? { wallet: w, name: playerName(w), image: null } : null);
 
   const games = waiting.map((m: any) => ({
     id: m.id,
@@ -1019,7 +1025,7 @@ async function leaderboard() {
   for (let from = 0; from < 100_000; from += 1000) {
     const { data, error } = await db()
       .from('kaiji_matches').select('wallet_a, wallet_b, winner, outcome')
-      .eq('status', 'settled').in('outcome', ['win', 'draw'])
+      .eq('status', 'settled').neq('mint', LOADTEST_MINT).in('outcome', ['win', 'draw'])
       .order('created_at').range(from, from + 999);
     if (error) throw new Error(error.message);
     rows.push(...(data ?? []));
@@ -1043,7 +1049,7 @@ async function leaderboard() {
   list.sort((a, b) => b.wins - a.wins || b.win_rate - a.win_rate || a.losses - b.losses || b.matches - a.matches);
   const top = list.slice(0, 100);
   const people = await peopleFor(top.map((x) => x.wallet));
-  return top.map((x, i) => ({ rank: i + 1, ...x, name: people[x.wallet]?.name ?? shortWallet(x.wallet), image: people[x.wallet]?.image ?? null }));
+  return top.map((x, i) => ({ rank: i + 1, ...x, name: people[x.wallet]?.name ?? playerName(x.wallet), image: people[x.wallet]?.image ?? null }));
 }
 
 /** A wallet's own match log: every challenge, quick match and tourney match, newest first. */
@@ -1314,6 +1320,15 @@ async function payTourney(id: string) {
     .or(`status.in.(finished,pay_failed),and(status.eq.paying,payout_started_at.lt.${iso(-180_000)})`)
     .select('*').maybeSingle();
   if (!t) return;
+  if (isTestTourney(t)) {
+    // load test: no tokens move
+    const { error: pe } = await db().from('kaiji_tourneys').update({ status: 'paid', error: null, updated_at: iso() }).eq('id', id);
+    if (pe) {
+      console.error('[kaiji loadtest pay]', id, pe.message);
+      await db().from('kaiji_tourneys').update({ status: 'pay_failed', error: `loadtest: ${pe.message}`.slice(0, 300), payout_started_at: null }).eq('id', id);
+    }
+    return;
+  }
   let sent: string | null = null;
   try {
     if (t.payout_sig && (await signatureConfirmed(t.payout_sig))) {
@@ -1363,6 +1378,10 @@ async function payTourney(id: string) {
 
 async function refundTourneyPlayer(t: any, p: any) {
   if (p.refund_sig) return;
+  if (isTestTourney(t)) {
+    await db().from('kaiji_tourney_players').update({ refund_sig: 'loadtest' }).eq('tourney_id', t.id).eq('wallet', p.wallet);
+    return;
+  }
   await refundDeposit(p.wallet, tokensFor(t.entry), p.deposit_sig);
   const { data: dep } = await db().from('kaiji_deposits').select('refund_sig, refund_error').eq('sig', p.deposit_sig).maybeSingle();
   await db().from('kaiji_tourney_players')
@@ -1463,7 +1482,7 @@ async function tourneyList(secret?: unknown) {
   const { data: open } = await db()
     .from('kaiji_tourneys')
     .select('id, size, entry, expires_at, created_at, kaiji_tourney_players(wallet, left_at)')
-    .eq('status', 'open').gt('expires_at', iso())
+    .eq('status', 'open').neq('mint', LOADTEST_MINT).gt('expires_at', iso())
     .order('created_at');
   const lobbies = (open ?? []).map((t: any) => ({
     id: t.id, size: t.size, entry: String(t.entry), expiresAt: t.expires_at,
@@ -1501,11 +1520,9 @@ async function tourneyState(id: string, hash?: string) {
     .from('kaiji_matches')
     .select('id, status, outcome, winner, wallet_a, wallet_b, wins_a, wins_b, tourney_round, tourney_slot, tourney_kind, token_a, token_b, created_at')
     .eq('tourney_id', id).order('created_at');
-  const names: Record<string, string> = {};
-  for (const p of players) {
-    const u = await userByWallet(p.wallet);
-    names[p.wallet] = u?.name && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(u.name) ? u.name : shortWallet(p.wallet);
-  }
+  // one batched lookup (was two queries per player, on a call every phone polls every 3 s)
+  const people = await peopleFor(players.map((p: any) => p.wallet));
+  const names: Record<string, string> = Object.fromEntries(players.map((p: any) => [p.wallet, people[p.wallet]?.name ?? playerName(p.wallet)]));
   const me = hash ? players.find((p: any) => p.token === hash) : null;
   const myMatch = hash ? (ms ?? []).find((m: any) => (m.token_a === hash || m.token_b === hash) && (m.status === 'active' || m.status === 'settling')) : null;
   const live = players.filter((p: any) => !p.left_at);
@@ -1522,6 +1539,88 @@ async function tourneyState(id: string, hash?: string) {
   };
 }
 
+// --------------------------------------------------------------------------------------- load test
+// OFF unless the KAIJI_LOADTEST_KEY secret is set (24+ chars) and the caller sends it. Lets a script fill
+// tournaments with made-up players without deposits, to measure how the server copes with many players and
+// several tournaments at once. Test tournaments and their matches carry mint = LOADTEST_MINT:
+//  · real players are never seated with them (kaiji_tourney_seat matches on mint);
+//  · they never move tokens (payTourney / refundTourneyPlayer skip them);
+//  · lobby, tourney list and leaderboard hide them; loadtest_cleanup deletes them all.
+const LOADTEST_MINT = 'LOADTEST';
+const isTestTourney = (t: any) => t?.mint === LOADTEST_MINT;
+const TEST_WALLET = /^LoadTest[1-9A-HJ-NP-Za-km-z]{24,36}$/;
+
+function loadtestGate(key: unknown) {
+  const k = Deno.env.get('KAIJI_LOADTEST_KEY');
+  if (!k || k.length < 24 || typeof key !== 'string' || key !== k) throw new Error('forbidden');
+}
+
+async function loadtestJoin(key: unknown, wallet: string, size: number, entryTokens: number, secret: unknown) {
+  loadtestGate(key);
+  if (!TEST_WALLET.test(wallet)) throw new Error('bad_wallet');
+  if (!TOURNEY.sizes.includes(size) || !TOURNEY.entries.includes(entryTokens)) throw new Error('bad_tourney');
+  const hash = await sha256Hex(validSecret(secret));
+  if (await activeTourneyOf(wallet)) throw new Error('already_in_tourney');
+  const { data: rows, error } = await db().rpc('kaiji_tourney_seat', {
+    p_wallet: wallet, p_token: hash, p_sig: `loadtest:${crypto.randomUUID()}`, p_size: size,
+    p_entry: entryUnits(entryTokens).toString(), p_mint: LOADTEST_MINT,
+  });
+  if (error || !rows?.length) throw new Error(error?.message ?? 'join_failed');
+  const { tourney_id: tid, full_now: full } = rows[0];
+  if (full) {
+    const rt = (globalThis as any).EdgeRuntime;
+    if (rt?.waitUntil) rt.waitUntil(startTourney(tid)); else await startTourney(tid);
+  }
+  return tourneyState(tid, hash);
+}
+
+/** Checks every test tournament: bracket complete, places set, nobody overfilled, every match settled. */
+async function loadtestReport(key: unknown) {
+  loadtestGate(key);
+  const { data: ts } = await db().from('kaiji_tourneys').select('*').eq('mint', LOADTEST_MINT).order('created_at');
+  const out = [];
+  for (const t of ts ?? []) {
+    const players = await tourneyPlayers(t.id);
+    const seated = players.filter((p: any) => !p.left_at);
+    const { data: ms } = await db().from('kaiji_matches').select('id, status, outcome, tourney_round, tourney_kind, replay_of, created_at, updated_at').eq('tourney_id', t.id);
+    const matches = ms ?? [];
+    const problems: string[] = [];
+    if (seated.length > t.size) problems.push(`overfilled: ${seated.length}/${t.size}`);
+    if (t.status === 'paid') {
+      const places = t.places ?? {};
+      const p = [places['1'], places['2'], places['3']];
+      if (p.some((x) => !x) || new Set(p).size !== 3) problems.push('places missing or repeated');
+      const out1 = seated.filter((x: any) => x.eliminated_round != null).length;
+      if (out1 !== seated.length - 1) problems.push(`eliminated ${out1}, expected ${seated.length - 1}`);
+      if (matches.some((m: any) => m.status !== 'settled')) problems.push('unsettled matches in a paid tourney');
+      // a knockout of n players with a 3rd-place match plays n-1+1 = n slots (plus replays)
+      const slots = matches.filter((m: any) => !m.replay_of).length;
+      if (slots !== seated.length) problems.push(`bracket slots ${slots}, expected ${seated.length}`);
+    }
+    const firstMatch = matches.reduce((a: number, m: any) => Math.min(a, Date.parse(m.created_at)), Infinity);
+    out.push({
+      id: t.id, size: t.size, status: t.status, round: t.round, seated: seated.length, places: t.places,
+      matches: matches.length, replays: matches.filter((m: any) => m.replay_of).length,
+      draws: matches.filter((m: any) => m.outcome === 'draw').length, voids: matches.filter((m: any) => m.outcome === 'void').length,
+      startedAt: t.started_at, finishedAt: t.finished_at,
+      secondsToFill: t.started_at ? (Date.parse(t.started_at) - Date.parse(t.created_at)) / 1000 : null,
+      secondsToFinish: t.finished_at && Number.isFinite(firstMatch) ? (Date.parse(t.finished_at) - firstMatch) / 1000 : null,
+      error: t.error, problems,
+    });
+  }
+  return { tourneys: out };
+}
+
+/** Deletes every test tournament and its matches (picks and rounds cascade). */
+async function loadtestCleanup(key: unknown) {
+  loadtestGate(key);
+  const { data: ms, error: e1 } = await db().from('kaiji_matches').delete().eq('mint', LOADTEST_MINT).select('id');
+  if (e1) throw new Error(e1.message);
+  const { data: ts, error: e2 } = await db().from('kaiji_tourneys').delete().eq('mint', LOADTEST_MINT).select('id');
+  if (e2) throw new Error(e2.message);
+  return { matchesDeleted: ms?.length ?? 0, tourneysDeleted: ts?.length ?? 0 };
+}
+
 async function sweepTourneys(stats: Record<string, unknown>) {
   // not full in time → cancel and refund everyone
   const { data: stale } = await db().from('kaiji_tourneys').select('id').eq('status', 'open').lt('expires_at', iso());
@@ -1530,7 +1629,7 @@ async function sweepTourneys(stats: Record<string, unknown>) {
     if (t) stats.tourneysCancelled = ((stats.tourneysCancelled as number) || 0) + 1;
   }
   // refunds still owed (cancelled tourneys, or a refund that failed earlier)
-  const { data: cancelled } = await db().from('kaiji_tourneys').select('id, entry').eq('status', 'cancelled').gt('updated_at', iso(-7 * 86400 * 1000));
+  const { data: cancelled } = await db().from('kaiji_tourneys').select('id, entry, mint').eq('status', 'cancelled').gt('updated_at', iso(-7 * 86400 * 1000));
   for (const t of cancelled ?? []) {
     const { data: unpaid } = await db().from('kaiji_tourney_players').select('*').eq('tourney_id', t.id).is('refund_sig', null);
     for (const p of unpaid ?? []) await refundTourneyPlayer(t, p);
@@ -1871,6 +1970,15 @@ Deno.serve(async (req: Request) => {
         break;
       case 'log':
         result = await matchLog(String(body.wallet ?? ''));
+        break;
+      case 'loadtest_join':
+        result = await loadtestJoin(body.key, String(body.wallet ?? ''), Number(body.size), Number(body.entry), body.secret);
+        break;
+      case 'loadtest_report':
+        result = await loadtestReport(body.key);
+        break;
+      case 'loadtest_cleanup':
+        result = await loadtestCleanup(body.key);
         break;
       case 'leaderboard':
         result = { players: await leaderboard() };

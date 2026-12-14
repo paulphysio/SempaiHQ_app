@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useCallback, useRef, useMemo } from 'react';
+import { publicName } from '../utils/people';
 import ShareSheet from '../components/ShareSheet';
 import { View, Text, StyleSheet, ScrollView, Dimensions, Animated, Image, TouchableOpacity, Modal, StatusBar, SafeAreaView, Linking, ActivityIndicator, Share, TextInput, Platform, Pressable, FlatList } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -2110,7 +2111,7 @@ const ChapterScreen = () => {
 
         const { data: authorData, error: authorError } = await supabase
           .from('users')
-          .select('wallet_address')
+          .select('wallet_address, name')
           .eq('id', novelData.user_id)
           .single();
 
@@ -3593,7 +3594,7 @@ const ChapterScreen = () => {
         ]}
       >
         <GelInset>
-          <GelRow label="Writer wallet" value={pendingAuthorData?.wallet_address ? `${pendingAuthorData.wallet_address.slice(0, 6)}…${pendingAuthorData.wallet_address.slice(-4)}` : '—'} />
+          <GelRow label="Writer" value={publicName(pendingAuthorData, 'The writer')} />
           <GelRow label="Cost" value="~0.002 SOL" strong />
         </GelInset>
       </GelModal>

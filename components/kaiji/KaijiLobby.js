@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, ScrollView, Image, ActivityIndicator, Animated, Easing, Linking, StyleSheet } from 'react-native';
 import { getLobby, getMatchLog } from '../../services/kaijiApi';
+import { publicName } from '../../utils/people';
 
 /*
  * Kaiji lobby — one live screen of everything happening, so nobody relies on notifications:
@@ -44,7 +45,7 @@ const recordText = (r) => {
 };
 
 function Face({ person, size = 36, ring }) {
-  const letter = (person?.name || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '?';
+  const letter = publicName(person?.name, person?.wallet || '?').replace(/[^A-Za-z0-9]/g, '').charAt(0).toUpperCase() || '?';
   return (
     <View style={[{ width: size, height: size, borderRadius: size / 2, overflow: 'hidden', backgroundColor: C.line, alignItems: 'center', justifyContent: 'center' }, ring && { borderWidth: 2, borderColor: ring }]}>
       {person?.image ? <Image source={{ uri: person.image }} style={{ width: '100%', height: '100%' }} /> : <Text style={{ color: C.bone, fontWeight: '800', fontSize: size * 0.42 }}>{letter}</Text>}
@@ -174,7 +175,7 @@ export default function KaijiLobby({ wallet, feeBps = 1000, rm, balance, onBack,
               <View style={s.rowCenter}>
                 <Face person={g.player} size={40} ring={g.kind === 'challenge' ? C.flame : null} />
                 <View style={{ flex: 1, marginLeft: 10, minWidth: 0 }}>
-                  <Text style={s.name} numberOfLines={1}>{mine ? 'You' : g.player?.name}</Text>
+                  <Text style={s.name} numberOfLines={1}>{mine ? 'You' : publicName(g.player?.name, g.player?.wallet || 'Kaiji player')}</Text>
                   <Text style={s.recordSmall}>{recordText(g.record)}</Text>
                 </View>
                 <View style={[s.kindPill, g.kind === 'challenge' ? { backgroundColor: 'rgba(255,176,46,0.16)', borderColor: C.flame } : null]}>
@@ -194,7 +195,7 @@ export default function KaijiLobby({ wallet, feeBps = 1000, rm, balance, onBack,
                     disabled={busy}
                     onPress={() => (g.kind === 'challenge' ? onAccept?.(g) : onJoinQuick?.(g))}
                     accessibilityRole="button"
-                    accessibilityLabel={`${g.kind === 'challenge' ? 'Accept challenge from' : 'Play'} ${g.player?.name} for ${wager} SKR`}
+                    accessibilityLabel={`${g.kind === 'challenge' ? 'Accept challenge from' : 'Play'} ${publicName(g.player?.name, g.player?.wallet || 'Kaiji player')} for ${wager} SKR`}
                   >
                     <Text style={s.acceptText}>{g.kind === 'challenge' ? 'ACCEPT' : 'PLAY'}</Text>
                   </Pressable>
@@ -278,7 +279,7 @@ export default function KaijiLobby({ wallet, feeBps = 1000, rm, balance, onBack,
       <View key={m.id} style={s.vsRow}>
         <View style={[s.vsSide]}>
           <Face person={m.a} size={30} ring={aWon ? C.flame : null} />
-          <Text style={[s.vsName, aWon && { color: C.flame }, done && bWon && { color: C.dim }]} numberOfLines={1}>{m.a?.wallet === wallet ? 'You' : m.a?.name}</Text>
+          <Text style={[s.vsName, aWon && { color: C.flame }, done && bWon && { color: C.dim }]} numberOfLines={1}>{m.a?.wallet === wallet ? 'You' : publicName(m.a?.name, m.a?.wallet || 'Kaiji player')}</Text>
         </View>
         <View style={{ alignItems: 'center', minWidth: 86 }}>
           <Text style={s.score}>{m.winsA} – {m.winsB}</Text>
@@ -289,7 +290,7 @@ export default function KaijiLobby({ wallet, feeBps = 1000, rm, balance, onBack,
         </View>
         <View style={[s.vsSide, { flexDirection: 'row-reverse' }]}>
           <Face person={m.b} size={30} ring={bWon ? C.flame : null} />
-          <Text style={[s.vsName, { textAlign: 'right' }, bWon && { color: C.flame }, done && aWon && { color: C.dim }]} numberOfLines={1}>{m.b?.wallet === wallet ? 'You' : m.b?.name}</Text>
+          <Text style={[s.vsName, { textAlign: 'right' }, bWon && { color: C.flame }, done && aWon && { color: C.dim }]} numberOfLines={1}>{m.b?.wallet === wallet ? 'You' : publicName(m.b?.name, m.b?.wallet || 'Kaiji player')}</Text>
         </View>
       </View>
     );
@@ -351,12 +352,12 @@ export default function KaijiLobby({ wallet, feeBps = 1000, rm, balance, onBack,
               onPress={m.settleSig ? () => Linking.openURL(`https://solscan.io/tx/${m.settleSig}`) : undefined}
               style={({ pressed }) => [s.logRow, pressed && m.settleSig && { backgroundColor: 'rgba(255,255,255,0.09)' }]}
               accessibilityRole={m.settleSig ? 'link' : undefined}
-              accessibilityLabel={`${r.label} against ${m.opponent?.name || 'nobody'}, ${m.myWins} to ${m.oppWins}`}
+              accessibilityLabel={`${r.label} against ${publicName(m.opponent?.name, m.opponent?.wallet || 'nobody')}, ${m.myWins} to ${m.oppWins}`}
             >
               <View style={[s.resultPill, { borderColor: r.color }]}><Text style={[s.resultText, { color: r.color }]}>{r.label}</Text></View>
               <Face person={m.opponent} size={28} />
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={s.vsName} numberOfLines={1}>{m.opponent ? `vs ${m.opponent.name}` : 'No opponent joined'}</Text>
+                <Text style={s.vsName} numberOfLines={1}>{m.opponent ? `vs ${publicName(m.opponent.name, m.opponent.wallet || 'Kaiji player')}` : 'No opponent joined'}</Text>
                 <Text style={s.tiny}>
                   {m.kind === 'tourney' ? `Tournament${m.tourneyRound ? ` · round ${m.tourneyRound}` : ''}` : m.kind === 'challenge' ? '⚔️ Challenge' : 'Quick match'}
                   {m.kind !== 'tourney' ? ` · ${wagerT} SKR` : ''} · {ago(m.createdAt, serverNow)}

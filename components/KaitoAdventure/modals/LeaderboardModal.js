@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { publicName } from '../../../utils/people';
 import { View, Text, TouchableOpacity, StyleSheet, ScrollView, Linking } from 'react-native';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 
@@ -53,13 +54,10 @@ const LeaderboardModal = ({ connected, leaderboardData, toggleModal }) => {
       </View>
       <View style={militaryStyles.player}>
         <View style={militaryStyles.avatar}>
-          <Text style={militaryStyles.avatarText}>{item.name?.charAt(0)?.toUpperCase() || '?'}</Text>
+          <Text style={militaryStyles.avatarText}>{publicName(item.name, item.wallet_address || item.walletAddress || 'Player').charAt(0).toUpperCase()}</Text>
         </View>
         <View style={militaryStyles.playerInfo}>
-          <Text style={militaryStyles.name}>{item.name || 'Anonymous'}</Text>
-          <Text style={militaryStyles.address}>
-            {item.wallet_address?.slice(0, 6)}...{item.wallet_address?.slice(-4)}
-          </Text>
+          <Text style={militaryStyles.name}>{publicName(item.name, item.wallet_address || item.walletAddress || 'Player')}</Text>
         </View>
       </View>
       <View style={militaryStyles.score}>

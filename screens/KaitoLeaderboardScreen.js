@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { publicName } from '../utils/people';
 import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Linking, StyleSheet, SafeAreaView, RefreshControl } from 'react-native';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 import { useTheme } from '../context/ThemeContext';
@@ -633,14 +634,11 @@ const KaitoLeaderboardScreen = () => {
                 <View style={styles.playerInfo}>
                   <View style={styles.playerAvatar}>
                     <Text style={styles.playerAvatarText}>
-                      {reader.name?.charAt(0)?.toUpperCase() || '?'}
+                      {publicName(reader.name, reader.walletAddress || 'Player').charAt(0).toUpperCase()}
                     </Text>
                   </View>
                   <View style={styles.playerDetails}>
-                    <Text style={styles.playerName}>{reader.name || 'Anonymous'}</Text>
-                    <Text style={styles.playerAddress}>
-                      {reader.walletAddress?.slice(0, 6)}...{reader.walletAddress?.slice(-4)}
-                    </Text>
+                    <Text style={styles.playerName}>{publicName(reader.name, reader.walletAddress || 'Player')}</Text>
                   </View>
                 </View>
               </View>

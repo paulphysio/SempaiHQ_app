@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { publicName } from '../utils/people';
 import { View, Text } from 'react-native';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 import Animated, { FadeInDown, FadeOut, Layout } from 'react-native-reanimated';
@@ -22,7 +23,8 @@ const avatarColors = (colors) => [colors.primary, colors.sakura, colors.electric
 const rewardFor = (bal) =>
   bal >= 5000000 ? 25 : bal >= 1000000 ? 20 : bal >= 500000 ? 17 : bal >= 250000 ? 15 : bal >= 100000 ? 12 : 10;
 
-const displayName = (u = '') => (u.length > 15 ? `${u.slice(0, 2)}**${u.slice(-2)}` : u);
+// a username (never a wallet address); long names are trimmed
+const displayName = (u = '') => { const n = publicName(u); return n.length > 22 ? `${n.slice(0, 21)}…` : n; };
 
 const timeAgo = (iso) => {
   const s = Math.max(1, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -66,7 +68,7 @@ const Comment = ({ comment, replies, depth = 0, ctx }) => {
           padding: space.md,
         }}
       >
-        <Avatar name={comment.username} />
+        <Avatar name={publicName(comment.username)} />
         <View style={{ flex: 1 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <Text style={{ ...type.bodyStrong, color: colors.primaryHi }} numberOfLines={1}>{displayName(comment.username)}</Text>
@@ -282,7 +284,7 @@ const CommentThread = ({ table, scope, notifyContext = {}, replyMessage, isWalle
           {
             ...scope,
             user_id: user.id,
-            username: user.name || `${addr.slice(0, 6)}...${addr.slice(-4)}`,
+            username: publicName(user), // never the wallet address
             content: newComment.trim(),
             parent_id: replyingTo || null,
             is_rewarded: false, // the server marks it when it pays the reward

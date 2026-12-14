@@ -27,13 +27,13 @@ function web3AddressOf(authUser) {
   return authUser?.user_metadata?.custom_claims?.address || null;
 }
 
-/** Display name: Google name → email name → "Reader 7xKX…9fQ2" for wallet sign-ins. */
+/** Display name: Google name → email name → shortened wallet "7xKX…9fQ2" (never the full address). */
 function displayNameOf(authUser) {
   const full = authUser?.user_metadata?.full_name || authUser?.user_metadata?.name;
   if (full) return full;
   if (authUser?.email) return authUser.email.split('@')[0];
   const a = web3AddressOf(authUser);
-  return a ? `Reader ${a.slice(0, 4)}…${a.slice(-4)}` : 'Reader';
+  return a ? `${a.slice(0, 4)}…${a.slice(-4)}` : 'Reader';
 }
 
 const secureStore = {

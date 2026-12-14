@@ -30,7 +30,8 @@ import {
 } from '../services/kaijiApi';
 import KaijiLobby from '../components/kaiji/KaijiLobby';
 import { getKaijiLeaderboard } from '../services/kaijiLeaderboard';
-import { isOpen, isFinished, viewOf, roundForMe, roundMessage, endInfo, shortAddr } from '../services/kaijiMapping';
+import { isOpen, isFinished, viewOf, roundForMe, roundMessage, endInfo } from '../services/kaijiMapping';
+import { nameFor, publicName } from '../utils/people';
 import { useTheme } from '../context/ThemeContext';
 import { toast } from '../components/Toast';
 
@@ -1113,7 +1114,9 @@ const KaijiScreen = () => {
       const v = viewOf(m, state.side);
       handled.current = state.rounds.length; // anything already resolved was seen before (resume), a new match has 0
       endShown.current = false;
-      setOpp(shortAddr(v.oppWallet));
+      // the opponent by username (never their wallet address)
+      setOpp('Opponent');
+      if (v.oppWallet) nameFor(v.oppWallet, v.oppWallet).then((n) => alive.current && setOpp(n)).catch(() => {});
       setG({ ...newGame(), me: v.hand, bot: v.oppHand, w: v.wins, l: v.oppWins, round: m.round });
       setView('play');
       if (!isFinished(m)) setTimeout(() => beginRound(m.round), 250);
@@ -1677,11 +1680,11 @@ const KaijiScreen = () => {
                     ) : (
                       <View style={styles.leaderboardAvatarPlaceholder}>
                         <Text style={styles.leaderboardAvatarText}>
-                          {(entry.name || entry.wallet)?.charAt(0).toUpperCase()}
+                          {publicName(entry.name, entry.wallet || 'K').charAt(0).toUpperCase()}
                         </Text>
                       </View>
                     )}
-                    <Text style={styles.leaderboardName}>{entry.name || `${entry.wallet.slice(0, 6)}...${entry.wallet.slice(-4)}`}</Text>
+                    <Text style={styles.leaderboardName}>{publicName(entry.name, entry.wallet || 'Kaiji player')}</Text>
                   </View>
                   <Text style={[styles.leaderboardStats, { color: '#4cd07d' }]}>{entry.wins}</Text>
                   <Text style={[styles.leaderboardStats, { color: COLORS.bad }]}>{entry.losses ?? 0}</Text>
@@ -1792,7 +1795,7 @@ const KaijiScreen = () => {
     const st = tState;
     const t = st?.tourney;
     const dec = t?.decimals ?? cfg?.decimals ?? 6;
-    const nameOf = (w) => st?.players?.find((p) => p.wallet === w)?.name || shortAddr(w);
+    const nameOf = (w) => publicName(st?.players?.find((p) => p.wallet === w)?.name, w || 'Kaiji player');
     const me = st?.me;
     const potT = t ? Number(t.pot) / 10 ** dec : 0;
     const prize = potT * (1 - (t?.feeBps ?? 1000) / 10000);

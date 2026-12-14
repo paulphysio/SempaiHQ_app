@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useContext, useMemo } from 'react';
+import { publicName } from '../utils/people';
 import { GelPageHeader } from '../components/gel/GelGate';
 import { GelChips } from '../components/gel/GelKit';
 import GelOrb from '../components/nav/GelOrb';
@@ -117,10 +118,8 @@ const LeaderboardScreen = () => {
 
   // Names come from profiles (emails are private).
   const getDisplayName = (reader) => {
-    const name = String(reader.name || '').trim();
-    if (name) return name.length > 18 ? `${name.slice(0, 18)}…` : name;
-    const w = String(reader.walletAddress || '');
-    return w ? `${w.slice(0, 4)}…${w.slice(-4)}` : 'Reader';
+    const name = publicName(reader.name, reader.walletAddress); // never a wallet address
+    return name.length > 18 ? `${name.slice(0, 18)}…` : name;
   };
 
   const getInitial = (reader) => getDisplayName(reader).charAt(0).toUpperCase() || '?';
@@ -310,14 +309,6 @@ const LeaderboardScreen = () => {
                   <View style={styles.readerCell}>
                     <Text style={styles.readerName} numberOfLines={1}>{getDisplayName(reader)}</Text>
                     <View style={styles.metaRow}>
-                      <View style={styles.walletChip}>
-                        <FontAwesome5 name="wallet" size={9} color="#75718F" />
-                        <Text style={styles.walletAddress}>
-                          {reader.walletAddress
-                            ? `${reader.walletAddress.slice(0, 4)}…${reader.walletAddress.slice(-4)}`
-                            : 'No wallet'}
-                        </Text>
-                      </View>
                       <View style={styles.gemChip}>
                         <FontAwesome5 name="gem" size={9} color="#A359FF" />
                         <Text style={styles.gemChipText}>{reader.amethystCount.toLocaleString()}</Text>

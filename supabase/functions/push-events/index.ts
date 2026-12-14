@@ -33,7 +33,10 @@ async function person(id: string | null) {
   const { data } = await admin.from('users').select('id, name, wallet_address').eq('id', id).maybeSingle();
   return data;
 }
-const nameOf = (u: any) => (u?.name && !BASE58.test(u.name) ? clip(u.name, 40) : 'Someone');
+const SHORT_ADDR = /^(?:Reader\s+)?[1-9A-HJ-NP-Za-km-z]{3,8}\s*(?:…|\.\.\.)\s*[1-9A-HJ-NP-Za-km-z]{3,8}$/;
+const shortW = (w: any) => (typeof w === 'string' && w.length > 12 ? `${w.slice(0, 4)}…${w.slice(-4)}` : '');
+// username; otherwise the shortened wallet, never the full address
+const nameOf = (u: any) => (u?.name && !BASE58.test(u.name) && !SHORT_ADDR.test(String(u.name).trim()) ? clip(u.name, 40) : shortW(u?.wallet_address) || 'Someone');
 
 async function userIdsForWallets(wallets: string[]) {
   const ws = [...new Set(wallets.filter(Boolean))];
