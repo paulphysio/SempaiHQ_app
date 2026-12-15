@@ -30,6 +30,7 @@ import { ActionButton, makeDetailStyles, formatCount } from '../components/detai
 import { PosterCard, SectionHeader, useGridWidth } from '../components/page/PageKit';
 import { BOTTOM_NAV_CLEARANCE } from '../components/GlobalBottomNav';
 import { toast } from '../components/Toast';
+import PassPromo from '../components/PassPromo';
 import { coverSource, radius, space, columnWidth } from '../theme/tokens';
 
 /*
@@ -49,6 +50,8 @@ const EXPLORE = [
   { key: 'dao', title: 'DAO Governance', desc: 'Vote on what SempaiHQ builds next', icon: 'landmark', path: 'DAOGovernance', requiresWallet: true, image: require('../assets/images/dao-hero.jpg') },
   { key: 'bazaar', title: 'Bazaar', desc: 'Buy and sell indie books', icon: 'store', path: 'Bazaar', requiresWallet: false, image: require('../assets/images/novel-3.jpg') },
   { key: 'kiss', title: 'Start Here', desc: 'How SempaiHQ works', icon: 'compass', path: 'KeepItSimple', requiresWallet: false, image: require('../assets/images/novel-4.jpg') },
+  // full width, under the grid: open your own PDFs and EPUBs
+  { key: 'reader', title: 'Reader', desc: 'Open your own PDFs and EPUBs — they stay on this phone', icon: 'book-reader', path: 'Reader', requiresWallet: false, wide: true, image: require('../assets/images/novel-2.jpg') },
 ];
 
 /* ───────────────────────────── pieces ───────────────────────────── */
@@ -819,13 +822,14 @@ const Home = () => {
               styles={styles}
               colors={colors}
               isDark={isDark}
-              width={colW}
+              width={item.wide ? gridW : colW}
             />
           ))}
         </View>
 
         <Text style={styles.footer}>© {new Date().getFullYear()} SempaiHQ</Text>
       </Animated.ScrollView>
+      <PassPromo enabled={isOnline !== false && (isWalletConnected || !!session?.user?.id)} onOpen={() => navigation.navigate('HQPass')} />
     </View>
   );
 };

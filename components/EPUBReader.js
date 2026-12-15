@@ -21,6 +21,13 @@ const EPUBJS_CDN = 'https://cdn.jsdelivr.net/npm/epubjs@0.3.93/dist/epub.min.js'
 const CHUNK_SIZE = 512 * 1024; // base64 chars per injected chunk
 const SIZE_KEY = 'reader:epubTextSize';
 const FLOW_KEY = 'reader:epubFlow'; // 'pages' | 'scroll'
+const LOOK_KEY = 'reader:epubLook'; // 'auto' | 'light' | 'sepia' | 'dark'
+const LOOKS = {
+  light: { bg: '#FFFFFF', text: '#1F2430', label: 'Light', icon: 'sunny-outline' },
+  sepia: { bg: '#F4ECD8', text: '#5B4636', label: 'Sepia', icon: 'cafe-outline' },
+  dark: { bg: '#15161E', text: '#E6E4EE', label: 'Dark', icon: 'moon-outline' },
+};
+const LOOK_ORDER = ['auto', 'light', 'sepia', 'dark'];
 const MIN_SIZE = 12;
 const MAX_SIZE = 24;
 const DEFAULT_SIZE = 16;
@@ -81,6 +88,25 @@ const buildHtml = (p) => `<!DOCTYPE html>
     }
     return best;
   }
+  // Reader colours (Light / Sepia / Dark) chosen in the app; null = follow the app theme.
+  var C = null;
+  function paint(contents) {
+    try {
+      var d = contents.document, props = [['background', C && C.bg], ['color', C && C.text]];
+      [d.documentElement, d.body].forEach(function (el) {
+        if (!el) return;
+        props.forEach(function (p) { if (p[1]) el.style.setProperty(p[0], p[1], 'important'); else el.style.removeProperty(p[0]); });
+      });
+    } catch (e) {}
+  }
+  window.setColors = function (c) {
+    C = c || null;
+    var bg = C ? C.bg : '${p.bg}';
+    document.documentElement.style.background = bg;
+    document.body.style.background = bg;
+    Array.prototype.forEach.call(document.querySelectorAll('#viewer iframe, #viewer .epub-container'), function (el) { el.style.setProperty('background', bg, 'important'); });
+    try { if (rendition) rendition.getContents().forEach(paint); } catch (e) {}
+  };
   window.setTextSize = function (px) {
     textPx = px;
     if (!rendition) return;
@@ -154,7 +180,7 @@ const buildHtml = (p) => `<!DOCTYPE html>
     rendition = flow === 'pages'
       ? book.renderTo('viewer', { width: '100%', height: '100%', flow: 'paginated', spread: 'none', manager: 'default' })
       : book.renderTo('viewer', { width: '100%', height: '100%', flow: 'scrolled-doc', manager: 'default', spread: 'none' });
-    rendition.hooks.content.register(function (contents) { attachGestures(contents.document, contents.window); });
+    rendition.hooks.content.register(function (contents) { attachGestures(contents.document, contents.window); paint(contents); });
     if (flow !== 'pages') rendition.on('rendered', function () { setTimeout(watchEnd, 60); });
     theme(textPx);
     rendition.on('relocated', onRelocated);
@@ -276,6 +302,19 @@ const EPUBReader = ({ file, title, onBack, onProgress, startAt = null }) => {
   const [textSize, setTextSize] = useState(DEFAULT_SIZE);
   const [flow, setFlow] = useState('scroll'); // default: Lithium-style chapter scrolling
   const [pageInfo, setPageInfo] = useState(null); // { page, pages } in the current chapter
+  const [look, setLook] = useState('auto'); // reader colours, independent of the app theme
+  const lookRef = useRef('auto');
+  const applyLook = (l) => {
+    const c = LOOKS[l];
+    webRef.current?.injectJavaScript(`window.setColors && window.setColors(${JSON.stringify(c ? { bg: c.bg, text: c.text } : null)}); true;`);
+  };
+  const cycleLook = () => {
+    const next = LOOK_ORDER[(LOOK_ORDER.indexOf(lookRef.current) + 1) % LOOK_ORDER.length];
+    lookRef.current = next;
+    setLook(next);
+    AsyncStorage.setItem(LOOK_KEY, next).catch(() => {});
+    applyLook(next);
+  };
 
   const webRef = useRef(null);
   const b64Ref = useRef(null);
@@ -290,7 +329,8 @@ const EPUBReader = ({ file, title, onBack, onProgress, startAt = null }) => {
 
   // remembered text size + reading mode (loaded before the book opens)
   useEffect(() => {
-    Promise.all([AsyncStorage.getItem(SIZE_KEY), AsyncStorage.getItem(FLOW_KEY)]).then(([v, fl]) => {
+    Promise.all([AsyncStorage.getItem(SIZE_KEY), AsyncStorage.getItem(FLOW_KEY), AsyncStorage.getItem(LOOK_KEY)]).then(([v, fl, lk]) => {
+      if (LOOK_ORDER.includes(lk)) { lookRef.current = lk; setLook(lk); }
       const n = Number(v);
       if (n >= MIN_SIZE && n <= MAX_SIZE) { sizeRef.current = n; setTextSize(n); }
       if (fl === 'scroll' || fl === 'pages') { flowRef.current = fl; setFlow(fl); }
@@ -371,6 +411,7 @@ const EPUBReader = ({ file, title, onBack, onProgress, startAt = null }) => {
       setFullscreen((f) => !f);
     } else if (d.type === 'ready') {
       setPhase('ready');
+      if (lookRef.current !== 'auto') applyLook(lookRef.current);
     } else if (d.type === 'error') {
       setError(d.message || 'This book could not be opened.');
       setPhase('error');
@@ -392,6 +433,7 @@ const EPUBReader = ({ file, title, onBack, onProgress, startAt = null }) => {
       onToggleFullscreen={() => { setSizeOpen(false); setFullscreen((f) => !f); }}
       tools={[
         { icon: flow === 'pages' ? 'swap-vertical-outline' : 'book-outline', label: flow === 'pages' ? 'Scroll (swipe for next chapter)' : 'Switch to pages', onPress: () => changeFlow(flow === 'pages' ? 'scroll' : 'pages') },
+        { icon: LOOKS[look]?.icon || 'contrast-outline', label: `Page colour: ${LOOKS[look]?.label || 'Match app'} (tap to change)`, onPress: cycleLook, active: look !== 'auto' },
         { icon: 'text-outline', label: 'Text size', onPress: () => setSizeOpen((o) => !o), active: sizeOpen },
         ...(chapters.length > 1 ? [{ icon: 'list-outline', label: 'Contents', onPress: () => setTocOpen(true) }] : []),
       ]}

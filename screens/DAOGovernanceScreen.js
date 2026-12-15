@@ -20,7 +20,7 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import Icon from 'react-native-vector-icons/FontAwesome5';
 import { supabase } from '../services/supabaseClient';
 import { useTheme } from '../context/ThemeContext';
-import { namesFor, looksLikeAddress, scrubAddresses, shortAddress, useIsSuperuser } from '../utils/people';
+import { namesFor, looksLikeAddress, scrubAddresses, shortAddress, isTreasury, TREASURY_NAME, useIsSuperuser } from '../utils/people';
 import DonationJar from '../components/DonationJar';
 
 const PAGE_SIZE = 40;
@@ -294,15 +294,16 @@ const DAOGovernanceScreen = () => {
     const meta = typeMeta(item);
     const isOut = item.direction === 'out';
     const amountText = formatAmount(item.amount, item.asset);
-    const who = (item.wallet && names[item.wallet]) || (item.user_id && names[item.user_id]) || (item.wallet && looksLikeAddress(item.wallet) ? shortAddress(item.wallet) : item.user_id ? 'Reader' : '');
+    const who = (isTreasury(item.wallet) && TREASURY_NAME) || (item.wallet && names[item.wallet]) || (item.user_id && names[item.user_id]) || (item.wallet && looksLikeAddress(item.wallet) ? shortAddress(item.wallet) : item.user_id ? 'Reader' : '');
     const cp = item.counterparty && item.counterparty !== item.wallet ? item.counterparty : null;
     // a counterparty that isn't anyone's account shows as its shortened address
     const to = cp
       ? isKey(cp)
-        ? names[cp] || (item.recipient_user_id && names[item.recipient_user_id]) || (looksLikeAddress(cp) ? shortAddress(cp) : '')
+        ? (isTreasury(cp) && TREASURY_NAME) || names[cp] || (item.recipient_user_id && names[item.recipient_user_id]) || (looksLikeAddress(cp) ? shortAddress(cp) : '')
         : cp
       : '';
-    const canOpen = isAdmin && !!item.tx_sig;
+    // nobody opens treasury transactions on Solscan — admins included
+    const canOpen = isAdmin && !!item.tx_sig && !isTreasury(item.wallet) && !isTreasury(item.counterparty);
     return (
       <TouchableOpacity
         style={styles.row}

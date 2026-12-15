@@ -12,7 +12,9 @@ import ScreenSkeleton from '../components/ScreenSkeleton';
 
 import { gelAlert } from '../components/gel/GelAlert';
 import { GelGate, GelPageHeader } from '../components/gel/GelGate';
-import { GelChips } from '../components/gel/GelKit';
+import { GelChips, GelModal, GelInput } from '../components/gel/GelKit';
+import { readerAction } from '../services/readerActions';
+import { BAZAAR_TIERS } from '../utils/bazaar';
 const TABS = ['Overview', 'My Books', 'Refunds', 'All Sales'];
 
 const BazaarDashboardScreen = () => {
@@ -32,6 +34,22 @@ const BazaarDashboardScreen = () => {
   const [isAdmin, setIsAdmin] = useState(false);
 
   const [books, setBooks] = useState([]);
+  const [priceBook, setPriceBook] = useState(null); // the book whose price is being changed
+  const [priceText, setPriceText] = useState('');
+  const [savingPrice, setSavingPrice] = useState(false);
+
+  const openPrice = (b) => { setPriceBook(b); setPriceText(String(Number(b.price_usd) || '')); };
+  const savePrice = async () => {
+    const price = Number(priceText);
+    if (!Number.isFinite(price) || price < 0.5 || price > 100) { toast.error('Price must be between $0.50 and $100.'); return; }
+    setSavingPrice(true);
+    const res = await readerAction('bazaar_set_price', { bookId: priceBook.id, price });
+    setSavingPrice(false);
+    if (!res.ok) { toast.error(res.error || "Couldn't change the price."); return; }
+    setBooks((list) => list.map((x) => (x.id === priceBook.id ? { ...x, price_usd: res.price, max_copies: res.max_copies } : x)));
+    toast.success(`"${priceBook.title}" now sells for ${Number(res.price).toFixed(2)}`);
+    setPriceBook(null);
+  };
   const [salesByBook, setSalesByBook] = useState({});
   const [refunds, setRefunds] = useState([]);
   const [allPurchases, setAllPurchases] = useState([]);
@@ -55,7 +73,7 @@ const BazaarDashboardScreen = () => {
       // My books
       const { data: myBooks } = await supabase
         .from('bazaar_books')
-        .select('id, title, cover_url, file_type, status, created_at')
+        .select('id, title, cover_url, file_type, status, created_at, price_usd, max_copies, sale_enabled')
         .eq('author_id', userData.id)
         .order('created_at', { ascending: false });
       const bookList = myBooks || [];
@@ -212,6 +230,17 @@ const BazaarDashboardScreen = () => {
           >
             <View style={{ flex: 1 }}>
               <Text style={styles.listItemTitle} numberOfLines={1}>{b.title}</Text>
+              {b.sale_enabled ? (
+                <TouchableOpacity
+                  onPress={() => openPrice(b)}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6, alignSelf: 'flex-start', marginTop: 4, paddingVertical: 4, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, borderColor: BAZAAR_COLORS.accent || '#F59E0B' }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Change the price of ${b.title}, now ${Number(b.price_usd || 0).toFixed(2)}`}
+                >
+                  <Text style={{ color: BAZAAR_COLORS.accent || '#F59E0B', fontWeight: '800', fontSize: 12 }}>${Number(b.price_usd || 0).toFixed(2)}</Text>
+                  <Ionicons name="pencil" size={12} color={BAZAAR_COLORS.accent || '#F59E0B'} />
+                </TouchableOpacity>
+              ) : null}
               <Text style={styles.listItemSub}>
                 {s.sales} sale{s.sales === 1 ? '' : 's'}{s.lends > 0 ? ` · ${s.lends} borrow${s.lends === 1 ? '' : 's'}` : ''} · ${s.gross.toFixed(2)} gross · ${s.authorEarned.toFixed(2)} to you
               </Text>
@@ -321,6 +350,33 @@ const BazaarDashboardScreen = () => {
 
   return (
     <View style={[styles.container, { backgroundColor: BAZAAR_COLORS.bg }]}>
+      <GelModal
+        visible={!!priceBook}
+        onClose={() => !savingPrice && setPriceBook(null)}
+        dismissable={!savingPrice}
+        variant="sheet"
+        icon="tag"
+        title="Change price"
+        subtitle={priceBook ? `"${priceBook.title}" — new buyers pay the new price; past sales don't change.` : ''}
+        actions={[{ label: 'Save price', icon: 'check', loading: savingPrice, disabled: !priceText, onPress: savePrice }]}
+      >
+        <GelChips
+          options={BAZAAR_TIERS.map((t) => `${t.price} · ${t.copies} copies`)}
+          value={BAZAAR_TIERS.find((t) => Number(priceText) === t.price) ? `${priceText} · ${BAZAAR_TIERS.find((t) => Number(priceText) === t.price).copies} copies` : null}
+          onChange={(label) => setPriceText(String(BAZAAR_TIERS.find((t) => label.startsWith(`${t.price} `))?.price || ''))}
+          disabled={savingPrice}
+        />
+        <GelInput
+          label="Or your own price (USD)"
+          placeholder="e.g. 2.50"
+          keyboardType="decimal-pad"
+          value={priceText}
+          onChangeText={(t) => setPriceText(t.replace(/[^0-9.]/g, ''))}
+          editable={!savingPrice}
+          hint="$0.50 to $100. $1 and $3 keep their copy limits; other prices keep the book's current limit."
+          style={{ marginTop: 12 }}
+        />
+      </GelModal>
       <GelPageHeader title="Bazaar dashboard" subtitle="Sales, readers and refunds" />
       <View style={{ paddingHorizontal: 16 }}>
         <GelChips options={visibleTabs} value={tab} onChange={setTab} style={{ marginTop: 4 }} />

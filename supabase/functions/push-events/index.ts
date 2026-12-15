@@ -34,7 +34,8 @@ async function person(id: string | null) {
   return data;
 }
 const SHORT_ADDR = /^(?:Reader\s+)?[1-9A-HJ-NP-Za-km-z]{3,8}\s*(?:…|\.\.\.)\s*[1-9A-HJ-NP-Za-km-z]{3,8}$/;
-const shortW = (w: any) => (typeof w === 'string' && w.length > 12 ? `${w.slice(0, 4)}…${w.slice(-4)}` : '');
+const shortW = (w: any) => (w === '71fLWcS1rvkfyYZvBjHUwHZQbcenk5Bdj2ebXBsgfZzD' ? 'Treasury 01'
+  : typeof w === 'string' && w.length > 12 ? `${w.slice(0, 4)}…${w.slice(-4)}` : '');
 // username; otherwise the shortened wallet, never the full address
 const nameOf = (u: any) => (u?.name && !BASE58.test(u.name) && !SHORT_ADDR.test(String(u.name).trim()) ? clip(u.name, 40) : shortW(u?.wallet_address) || 'Someone');
 
@@ -146,7 +147,7 @@ const MONEY_RULES: Record<string, MoneyRule> = {
   },
   chapter_tip: {
     receipt: (c) => R('Tip sent ☕', `You bought ${c.other?.name || 'the author'} a coffee — ${c.amt}.`, false, toDao('creators')),
-    other: (c) => R('☕ Coffee & donuts incoming!', `${c.actor?.name || 'Someone'} tipped you ${c.amt} for ${c.r.title.replace(/^Tip for /, '') || 'a chapter'}.`, true, toDao('creators')),
+    other: (c) => R('☕ Coffee & donuts incoming!', `${c.actor?.name || 'Someone'} tipped ${c.amt} for ${c.r.title.replace(/^Tip for /, '') || 'a chapter'}${c.r.meta?.platform_amount ? ' — 80% is yours' : ''}.`, true, toDao('creators')),
   },
   pioneer_badge: {
     receipt: (c) => R("🚩 You're a Pioneer!", `You were the first to pay ${c.other?.name || 'this creator'} — the Pioneer badge is yours.`, true, toDao('creators')),

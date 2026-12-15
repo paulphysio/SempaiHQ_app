@@ -10,9 +10,15 @@ const B58_SHORT = /^(?:Reader\s+)?[1-9A-HJ-NP-Za-km-z]{3,8}\s*(?:…|\.\.\.)\s*[
 const B58_SHORT_CAP = /^(?:Reader\s+)?([1-9A-HJ-NP-Za-km-z]{3,8})\s*(?:…|\.\.\.)\s*([1-9A-HJ-NP-Za-km-z]{3,8})$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU" → "7xKX…gAsU". */
+// SempaiHQ's own treasury wallet is shown by name, never as an address
+export const TREASURY_WALLET = '71fLWcS1rvkfyYZvBjHUwHZQbcenk5Bdj2ebXBsgfZzD';
+export const TREASURY_NAME = 'Treasury 01';
+export const isTreasury = (w) => String(w || '').trim() === TREASURY_WALLET;
+
+/** "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU" → "7xKX…gAsU" (the treasury → "Treasury 01"). */
 export const shortAddress = (w) => {
   const t = String(w || '').trim();
+  if (t === TREASURY_WALLET) return TREASURY_NAME;
   return t.length > 12 ? `${t.slice(0, 4)}…${t.slice(-4)}` : t;
 };
 

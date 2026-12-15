@@ -20,11 +20,15 @@ import { useReduceMotion } from './MangaUI';
 import { logMoneyEvent } from '../services/moneyFeed';
 import { publicName } from '../utils/people';
 import { Jar } from './DonationJar';
-import { USDC_MINT_ADDRESS, SKR_MINT_ADDRESS, RPC_URL, USDC_DECIMALS, SKR_DECIMALS } from '../constants';
+import { USDC_MINT_ADDRESS, SKR_MINT_ADDRESS, RPC_URL, USDC_DECIMALS, SKR_DECIMALS, TREASURY_PUBLIC_KEY } from '../constants';
 
 const connection = new Connection(RPC_URL, 'confirmed');
 const SOL_MINT = 'So11111111111111111111111111111111111111112';
 const CAP = 100; // dollars per chapter
+// Page tips keep 20% for SempaiHQ (profile tips stay 100% the creator's)
+const PLATFORM_PCT = 20;
+const TREASURY = new PublicKey(TREASURY_PUBLIC_KEY);
+const authorPart = (n) => Math.floor((n * (100 - PLATFORM_PCT)) / 100);
 
 const ORANGE = '#F36316';
 const BLUE = '#2B7FFF';
@@ -146,7 +150,9 @@ export default function ChapterTipJar({ writerId, chapterKey, chapterLabel }) {
         const lamports = Math.floor((want / price) * 1e9);
         const bal = await connection.getBalance(publicKey);
         if (bal < lamports + 10000) throw new Error(`Not enough SOL. You have ${(bal / 1e9).toFixed(4)} SOL.`);
-        ix.push(SystemProgram.transfer({ fromPubkey: publicKey, toPubkey: to, lamports }));
+        const toAuthor = authorPart(lamports);
+        ix.push(SystemProgram.transfer({ fromPubkey: publicKey, toPubkey: to, lamports: toAuthor }));
+        ix.push(SystemProgram.transfer({ fromPubkey: publicKey, toPubkey: TREASURY, lamports: lamports - toAuthor }));
         amount = lamports / 1e9;
       } else {
         const mint = new PublicKey(currency === 'USDC' ? USDC_MINT_ADDRESS : SKR_MINT_ADDRESS);
@@ -160,8 +166,12 @@ export default function ChapterTipJar({ writerId, chapterKey, chapterLabel }) {
         if (!info) throw new Error(`You don't have any ${currency} yet.`);
         const have = Number(info.data.readBigUInt64LE(64));
         if (have < units) throw new Error(`Not enough ${currency}. You have ${(have / 10 ** decimals).toFixed(2)}.`);
+        const hq = getAssociatedTokenAddressSync(mint, TREASURY, true);
+        const toAuthor = authorPart(units);
         ix.push(createAssociatedTokenAccountIdempotentInstruction(publicKey, theirs, to, mint));
-        ix.push(createTransferInstruction(mine, theirs, publicKey, units));
+        ix.push(createAssociatedTokenAccountIdempotentInstruction(publicKey, hq, TREASURY, mint));
+        ix.push(createTransferInstruction(mine, theirs, publicKey, toAuthor));
+        ix.push(createTransferInstruction(mine, hq, publicKey, units - toAuthor));
         amount = units / 10 ** decimals;
       }
       const tx = new Transaction().add(...ix);
@@ -181,7 +191,7 @@ export default function ChapterTipJar({ writerId, chapterKey, chapterLabel }) {
         counterparty: writer.wallet_address,
         title: `Tip for ${chapterLabel || 'a chapter'}`,
         tx_sig: signature,
-        meta: { chapter: chapterKey, creator_id: writer.id, usd: want },
+        meta: { chapter: chapterKey, creator_id: writer.id, usd: want, platform_pct: PLATFORM_PCT },
       });
       setBurst((b) => b + 1);
       setDollars('');
@@ -236,7 +246,7 @@ export default function ChapterTipJar({ writerId, chapterKey, chapterLabel }) {
         icon="mug-hot"
         tone={ORANGE}
         title={`Tip ${name}`}
-        subtitle={`Goes straight to ${name}'s wallet. This chapter's jar takes up to ${usd(CAP)} — ${usd(left)} to go.`}
+        subtitle={`${100 - PLATFORM_PCT}% goes straight to ${name}, ${PLATFORM_PCT}% keeps SempaiHQ running. This chapter's jar takes up to ${usd(CAP)} — ${usd(left)} to go.`}
         actions={[{
           label: dollars ? `Tip $${dollars} in ${currency}` : 'Tip',
           icon: 'heart',

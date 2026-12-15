@@ -756,6 +756,28 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     return { ...all, featured };
   },
 
+  // Change a Bazaar book's sale price (its author, or an admin). $1 and $3 keep their copy limits
+  // (100 / 50); any other price keeps the book's current limit. Past sales are untouched.
+  async bazaar_set_price({ user, isAdmin }, p) {
+    const bookId = String(p.bookId || "");
+    const price = Math.round(Number(p.price) * 100) / 100;
+    if (!Number.isFinite(price) || price < 0.5 || price > 100) throw new Refuse("Price must be between $0.50 and $100");
+    const { data: book } = await admin.from("bazaar_books").select("id, author_id, max_copies, sale_enabled").eq("id", bookId).maybeSingle();
+    if (!book) throw new Refuse("Book not found", 404);
+    if (book.author_id !== user.id && !isAdmin) throw new Refuse("Only the author can change this price", 403);
+    if (!book.sale_enabled) throw new Refuse("This book is listed for lending only");
+    const patch: Record<string, unknown> = { price_usd: price };
+    const tierCopies = price === 1 ? 100 : price === 3 ? 50 : null;
+    if (tierCopies) {
+      const { count } = await admin.from("bazaar_purchases").select("id", { count: "exact", head: true })
+        .eq("book_id", bookId).neq("access_type", "lend").in("status", ["completed", "confirmed", "active"]);
+      patch.max_copies = Math.max(tierCopies, count || 0);
+    }
+    const { error } = await admin.from("bazaar_books").update(patch).eq("id", bookId);
+    if (error) throw new Error(error.message);
+    return { price, max_copies: patch.max_copies ?? book.max_copies };
+  },
+
   // Pick up to 5 of my own badges to show first on my profile
   async set_featured_badges({ user, myWallets }, p) {
     const want = uniq((Array.isArray(p.keys) ? p.keys : []).map((k: unknown) => String(k).slice(0, 80)));
@@ -817,6 +839,11 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
       }
     }
 
+    // A chapter tip is split 80/20 with the treasury in one transaction: the jar counts the whole tip
+    if (eventType === "chapter_tip" && amount != null) {
+      const fee = receivedBy(tx, HQ_TREASURY);
+      if (fee && fee.asset === asset) { meta.author_amount = amount; meta.platform_amount = fee.amount; amount = amount + fee.amount; }
+    }
     const price = amount != null ? await usdPrice(asset) : null;
     await admin.from("money_events").insert({
       event_type: eventType,
