@@ -145,15 +145,11 @@ const SendModal = ({ isOpen, onClose, activeWalletAddress }) => {
       return;
     }
 
-    setShowPasswordModal(true);
+    // the wallet's payment PIN (or password) sheet confirms it
+    handlePasswordSubmit();
   };
 
   const handlePasswordSubmit = async () => {
-    if (!password) {
-      setError('Please enter your wallet password.');
-      return;
-    }
-
     setLoading(true);
     setError('');
     setShowPasswordModal(false);
@@ -208,7 +204,7 @@ const SendModal = ({ isOpen, onClose, activeWalletAddress }) => {
       transaction.recentBlockhash = blockhash;
       transaction.feePayer = sender;
 
-      const signature = await signAndSendTransaction(transaction, password);
+      const signature = await signAndSendTransaction(transaction, password || undefined);
 
       await connection.confirmTransaction({
         blockhash,

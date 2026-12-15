@@ -32,6 +32,8 @@ import { HIJACKED_MESSAGE } from '../utils/walletHealth';
 import { wlog, openWalletLog } from '../services/walletLog';
 import { GelModal, GelButton, GelInput, GelOption } from './gel/GelKit';
 import GelOrb from './nav/GelOrb';
+import PaymentPinModal from './wallet/PaymentPinModal';
+import { PIN_PASS } from '../services/paymentPin';
 // Opens the "Secure my wallet" flow (components/wallet/SecureWalletFlow).
 export const SECURE_WALLET_EVENT = 'sempai:secure-wallet';
 export const openSecureWalletFlow = (mode = 'create') => DeviceEventEmitter.emit(SECURE_WALLET_EVENT, { mode });
@@ -836,7 +838,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
       if (!transaction)       throw new Error('No transaction provided');
 
       // Only verify password if biometrics is not enabled
-      if (!biometricsEnabled && inputPassword) {
+      if (!biometricsEnabled && inputPassword && inputPassword !== PIN_PASS) {
         const isValid = await verifyPassword(inputPassword);
         if (!isValid) throw new Error('Invalid transaction password');
       }
@@ -939,7 +941,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
       if (!transaction)       throw new Error('No transaction provided');
 
       // Only verify password if biometrics is not enabled
-      if (!biometricsEnabled && inputPassword) {
+      if (!biometricsEnabled && inputPassword && inputPassword !== PIN_PASS) {
         const isValid = await verifyPassword(inputPassword);
         if (!isValid) throw new Error('Invalid transaction password');
       }
@@ -1003,7 +1005,7 @@ export const EmbeddedWalletProvider = ({ children }) => {
       return new Promise((resolve, reject) => setResolveTransaction({ resolve, reject }));
     }
     if (!wallet?.publicKey) throw new Error('No wallet connected');
-    if (!biometricsEnabled && inputPassword) {
+    if (!biometricsEnabled && inputPassword && inputPassword !== PIN_PASS) {
       const isValid = await verifyPassword(inputPassword);
       if (!isValid) throw new Error('Invalid password. Please check your credentials.');
     }
@@ -1050,7 +1052,9 @@ export const EmbeddedWalletProvider = ({ children }) => {
       }}
     >
       {children}
-      <PasswordModal
+      <PaymentPinModal
+        walletAddress={wallet?.publicKey?.toString()}
+        verifyPassword={verifyPassword}
         isVisible={isPasswordModalVisible}
         onClose={() => {
           setPasswordModalVisible(false);

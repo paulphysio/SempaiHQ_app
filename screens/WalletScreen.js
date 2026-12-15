@@ -136,17 +136,12 @@ const NexusScreen = () => {
       return;
     }
 
-    setShowPasswordModal(true);
+    // the wallet's payment PIN (or password) sheet confirms it
+    handlePasswordSubmit();
   };
 
-  // Submit transfer with password
+  // Submit the transfer (the wallet asks for the PIN / password itself)
   const handlePasswordSubmit = async () => {
-    if (!password) {
-      setError('Please enter your wallet password.');
-      setTimeout(() => setError(null), 5000);
-      return;
-    }
-
     setLoading(true);
     setError(null);
     setShowPasswordModal(false);
@@ -227,7 +222,7 @@ const NexusScreen = () => {
           ataTransaction.feePayer = senderPubkey;
 
           const ataVersionedTransaction = new VersionedTransaction(ataTransaction.compileMessage());
-          const ataSignature = await signAndSendTransaction(ataVersionedTransaction, password);
+          const ataSignature = await signAndSendTransaction(ataVersionedTransaction, password || undefined);
           console.log('[WalletScreen] ATA Creation Signature:', ataSignature);
 
           // Confirm ATA creation
@@ -267,7 +262,7 @@ const NexusScreen = () => {
       const versionedTransaction = new VersionedTransaction(transaction.compileMessage());
 
       // Sign and send
-      const signature = await signAndSendTransaction(versionedTransaction, password);
+      const signature = await signAndSendTransaction(versionedTransaction, password || undefined);
       console.log('[WalletScreen] Transaction Signature:', signature);
 
       // Confirm transaction
