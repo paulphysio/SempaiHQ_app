@@ -63,7 +63,8 @@ import {
 import { radius, space, glow, useMangaTheme } from '../theme/theme';
 import { getStyles as getChapterStyles } from '../styles/MangaChapterStyles';
 import { saveReadingProgress, getContentReadingProgress } from '../services/readingProgress';
-import { useChapterReadPoints } from '../services/readingPoints';
+import { useReadProof } from '../services/readProof';
+import { ReadingClock, ReadProofChip } from '../components/ReadProof';
 import ScreenSkeleton from '../components/ScreenSkeleton';
 
 const { width: SCREEN_W } = Dimensions.get('window');
@@ -301,8 +302,10 @@ const MangaChapterScreen = () => {
   const [showPioneerModal, setShowPioneerModal] = useState(false);
   const [pioneerPayload, setPioneerPayload] = useState(null);
   const [currentCreatorId, setCurrentCreatorId] = useState(null);
-  // Reading points + the manga's read count (once per reader) — server decides.
-  useChapterReadPoints({ contentType: 'manga', contentId: mangaId, chapterKey: chapterId, enabled: !isLocked && !loading && !error });
+  // Proof of reading (services/readProof.js): reading time, 100 points and the manga's read count
+  // only for real reading — the server checks time, page turns and reaching the last page.
+  const proof = useReadProof({ contentType: 'manga', contentId: mangaId, chapterKey: chapterId, enabled: !isLocked && !loading && !error });
+  const proofTouch = proof.touch;
   const [showAtaFundingModal, setShowAtaFundingModal] = useState(false);
   const [writerHasAta, setWriterHasAta] = useState(true);
   const [ataFundingCost, setAtaFundingCost] = useState(0);
@@ -1405,6 +1408,10 @@ const MangaChapterScreen = () => {
     }
   }).current;
   const toggleChrome = useCallback(() => setChromeVisible((v) => !v), []);
+  useEffect(() => {
+    if (pages.length) proofTouch(Math.min(1, currentPage / pages.length));
+  }, [currentPage, pages.length, proofTouch]);
+  const onPagesScroll = useCallback(() => proofTouch(), [proofTouch]);
 
   // Reading progress ("continue reading"): remember the last chapter + page
   // position per manga so the user can resume where they left off.
@@ -1696,6 +1703,11 @@ const MangaChapterScreen = () => {
   /* ───────────── reader ───────────── */
   const readerHeader = (
     <View style={{ paddingTop: fullscreen ? 0 : 76 }}>
+      {proof.ticket && !fullscreen ? (
+        <View style={{ alignItems: 'center', marginBottom: space.sm }}>
+          <ReadProofChip proof={proof} alreadyEarned={hasReadChapter} />
+        </View>
+      ) : null}
       {isPremium && !fullscreen ? (
         <View style={styles.earnWrap}>
           {hasReadChapter ? (
@@ -1826,6 +1838,8 @@ const MangaChapterScreen = () => {
         ListFooterComponent={readerFooter}
         onViewableItemsChanged={onViewableItemsChanged}
         viewabilityConfig={viewabilityConfig}
+        onScroll={onPagesScroll}
+        scrollEventThrottle={250}
         onScrollToIndexFailed={handleScrollToIndexFailed}
         initialNumToRender={4}
         maxToRenderPerBatch={4}
@@ -1848,7 +1862,10 @@ const MangaChapterScreen = () => {
             <Orb icon="chevron-left" label="Go back" onPress={goBackToSeries} size={38} />
             <View style={{ flex: 1, alignItems: 'center', paddingHorizontal: space.sm }}>
               <Text numberOfLines={1} style={styles.barTitle}>{manga.title}</Text>
-              <Text numberOfLines={1} style={type.caption}>{chapterTitle}</Text>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Text numberOfLines={1} style={[type.caption, { flexShrink: 1 }]}>{chapterTitle}</Text>
+                <ReadingClock proof={proof} style={[type.caption, { color: colors.gold, fontWeight: '700', fontVariant: ['tabular-nums'] }]} />
+              </View>
             </View>
             {!isLocked ? (
               <Orb icon="expand" label="Read in full screen" onPress={() => setFullscreen(true)} size={38} style={{ marginRight: 6 }} />

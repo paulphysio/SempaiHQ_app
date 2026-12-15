@@ -138,6 +138,35 @@ serve(withCors(async (req) => {
     // All manga is premium: every chapter requires a subscription, chapter
     // unlock, or recorded payment. Exception: the first chapter of a series
     // returns a short preview so readers can try before buying.
+    // Reading ticket (proof of reading): signed-in readers with full access only — the sign-in
+    // token decides who they are (never a wallet address in the request).
+    // POST { chapterId, readTicket: true } → { ticket } (no pages).
+    if ((body as any)?.readTicket) {
+      const claims = await verifiedClaims(req.headers.get("authorization")?.replace(/^Bearer /, ""));
+      let me: string | null = null;
+      if (claims.sub) {
+        const { data } = await supabaseAdmin.from("users").select("id").eq("id", claims.sub).maybeSingle();
+        me = data?.id || null;
+      }
+      if (!me && claims.email) {
+        const { data } = await supabaseAdmin.from("users").select("id").eq("email", claims.email).limit(2);
+        if (data?.length === 1) me = data[0].id;
+      }
+      if (!me) return new Response(JSON.stringify({ error: "Sign in to earn reading points" }), { status: 401 });
+      if (!(await hasAccess(me, chapter.manga_id, chapterId))) {
+        return new Response(JSON.stringify({ error: "This chapter is locked", locked: true }), { status: 402 });
+      }
+      const { count } = await supabaseAdmin.from("manga_pages")
+        .select("page_number", { count: "exact", head: true }).eq("chapter_id", chapterId);
+      const { data: owner } = await supabaseAdmin.from("manga").select("user_id").eq("id", chapter.manga_id).maybeSingle();
+      const { data: ticket, error: tErr } = await supabaseAdmin.rpc("issue_read_ticket", {
+        p_user: me, p_type: "manga", p_content: chapter.manga_id, p_chapter: String(chapterId),
+        p_units: count || 0, p_earns: owner?.user_id !== me,
+      });
+      if (tErr) throw new Error(tErr.message);
+      return new Response(JSON.stringify({ ticket }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
     const userId = await resolveUserId(req, walletAddress);
     let allowed = await hasAccess(userId, chapter.manga_id, chapterId);
     let preview = false;

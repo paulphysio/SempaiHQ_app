@@ -41,8 +41,8 @@ import { chapterBlocks, plainText } from '../utils/richText';
 import { useTheme } from '../context/ThemeContext';
 import { getChapterScreenStyles } from '../styles/ChapterScreenStyles';
 import pioneerBadge from '../assets/badges/pioneer.webp';
-import { useChapterReadPoints } from '../services/readingPoints';
-import { useReadingTimer, formatReadingTime } from '../hooks/useReadingTimer';
+import { useReadProof } from '../services/readProof';
+import { ReadingClock, ReadProofChip } from '../components/ReadProof';
 import { saveReadingProgress, getContentReadingProgress } from '../services/readingProgress';
 import { toast } from '../components/Toast';
 import { readerAction } from '../services/readerActions';
@@ -530,12 +530,10 @@ const ChapterScreen = () => {
   const isOnline = useOnline(); // shared app-wide monitor (hooks/useOnline)
   const emberAnims = useRef([]);
 
-  // Reading time tracking
-  // Only track reading time once the chapter is actually unlocked —
-  // a locked/paywalled chapter must not accumulate reading sessions.
-  const { isTracking, getCurrentDuration } = useReadingTimer(isLocked ? null : userId, novelId, chapterId);
-  // Reading points (100 the first time each chapter is read) — server decides.
-  useChapterReadPoints({ contentType: 'novel', contentId: novelId, chapterKey: chapterId, enabled: !isLocked && !!novel && isOnline !== false });
+  // Proof of reading (services/readProof.js): reading time and the 100 points for a chapter
+  // only count while actually reading — the server checks time, scrolling and reaching the end.
+  const proof = useReadProof({ contentType: 'novel', contentId: novelId, chapterKey: chapterId, enabled: !isLocked && !!novel && isOnline !== false });
+  const proofTouch = proof.touch;
   const embersData = useRef([]);
   const embersInitialized = useRef(false);
 
@@ -1992,10 +1990,11 @@ const ChapterScreen = () => {
     const { contentOffset, contentSize, layoutMeasurement } = e.nativeEvent || {};
     if (!contentSize || !layoutMeasurement) return;
     const scrollable = contentSize.height - layoutMeasurement.height;
-    const pct = scrollable > 0 ? (contentOffset.y / scrollable) * 100 : 0;
+    const pct = scrollable > 0 ? (contentOffset.y / scrollable) * 100 : 100;
     pendingProgressRef.current = { pct, chapterKey: chapterId };
     flushReadingProgress();
-  }, [chapterId, flushReadingProgress]);
+    proofTouch(pct / 100);
+  }, [chapterId, flushReadingProgress, proofTouch]);
 
   const tryApplyResume = useCallback(() => {
     const { viewH, contentH } = progressLayoutRef.current;
@@ -2014,7 +2013,10 @@ const ChapterScreen = () => {
   const handleContentSizeChange = useCallback((w, h) => {
     progressLayoutRef.current.contentH = h || 0;
     tryApplyResume();
-  }, [tryApplyResume]);
+    // a short chapter that fits on one screen is "at the end" already
+    const { viewH } = progressLayoutRef.current;
+    if (viewH && h && h <= viewH + 8) proofTouch(1);
+  }, [tryApplyResume, proofTouch]);
 
   // Load the saved position once the chapter content is actually readable.
   useEffect(() => {
@@ -2802,7 +2804,9 @@ const ChapterScreen = () => {
             <Text style={[rs.metaText, { color: colors.warning }]}>Offline copy</Text>
           </View>
         ) : null}
-        {hasReadChapter ? (
+        {proof.ticket && !offlineMode ? (
+          <ReadProofChip proof={proof} alreadyEarned={hasReadChapter} style={rs.metaChip} textStyle={{ fontSize: 12 }} />
+        ) : hasReadChapter ? (
           <View style={[rs.metaChip, { borderColor: `${colors.gold}66` }]}>
             <FontAwesome5 name="star" size={10} color={colors.gold} solid />
             <Text style={[rs.metaText, { color: colors.gold }]}>Points earned</Text>
@@ -2843,9 +2847,7 @@ const ChapterScreen = () => {
         <Text style={rs.barNovel} numberOfLines={1}>{novel.title}</Text>
         <View style={rs.barRow}>
           <Text style={rs.barChapter} numberOfLines={1}>Ch. {chapterNumber} · {chapterTitle}</Text>
-          {isTracking && !offlineMode ? (
-            <Text style={rs.timer}>{formatReadingTime(getCurrentDuration())}</Text>
-          ) : null}
+          {!offlineMode ? <ReadingClock proof={proof} style={rs.timer} /> : null}
         </View>
       </View>
       <GelOrb icon="list-ul" size={38} onPress={() => setShowChapterSelector(true)} label="All chapters" breathe={false} />

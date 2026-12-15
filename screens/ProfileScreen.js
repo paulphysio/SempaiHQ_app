@@ -402,7 +402,7 @@ const ProfileScreen = () => {
         <SlashBanner title="READING STATS" subtitle="読書記録" palette={palette} />
         <View style={styles.statsRow}>
           {[
-            { key: 'time', icon: 'clock', color: palette.gold, value: readingStats.total_seconds, label: 'Total Time', fmt: formatReadingTime },
+            { key: 'time', icon: 'clock', color: palette.gold, value: readingStats.total_seconds, label: 'Time Reading', fmt: formatReadingTime },
             { key: 'chapters', icon: 'book-open', color: palette.accent, value: readingStats.total_chapters, label: 'Chapters', fmt: (n) => String(n) },
             { key: 'novels', icon: 'layer-group', color: palette.success, value: readingStats.total_novels, label: 'Novels', fmt: (n) => String(n) },
           ].map((s) => (

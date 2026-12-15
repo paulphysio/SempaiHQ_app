@@ -130,6 +130,24 @@ serve(withCors(async (req) => {
       return json({ contents: all, chapters: Object.keys(all) }); // same shape as stored (the editor keeps an array)
     }
 
+    // Reading ticket (proof of reading): only for a signed-in reader who may open this chapter.
+    // POST { novelId, chapter: "5", readTicket: true } → { ticket } (no text).
+    if (body?.readTicket) {
+      const k = String(body?.chapter ?? "").trim();
+      if (!me) return json({ error: "Sign in to earn reading points" }, 401);
+      if (!/^\d{1,5}$/.test(k) || all[k] == null) return json({ error: "Chapter not found" }, 404);
+      const open = Number(k) < FREE_CHAPTERS || isOwner || (await allowedChapters(me, novel, [Number(k)])).has(Number(k));
+      if (!open) return json({ error: "This chapter is locked", locked: true }, 402);
+      const raw = all[k];
+      const text = typeof raw === "string" ? raw : JSON.stringify(raw ?? "");
+      const words = text.replace(/<[^>]*>/g, " ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+      const { data: ticket, error: tErr } = await admin.rpc("issue_read_ticket", {
+        p_user: me.id, p_type: "novel", p_content: novel.id, p_chapter: k, p_units: words, p_earns: !isOwner,
+      });
+      if (tErr) throw new Error(tErr.message);
+      return json({ ticket });
+    }
+
     const keys = [...new Set((Array.isArray(body?.chapters) ? body.chapters : [body?.chapter])
       .map((c: unknown) => String(c ?? "").trim())
       .filter((c: string) => /^\d{1,5}$/.test(c)))].slice(0, MAX_CHAPTERS_PER_CALL) as string[];
