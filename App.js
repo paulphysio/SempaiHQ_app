@@ -59,6 +59,8 @@ const GuardedSignIn = withScreenBoundary(SignIn, 'SignIn');
 
 // Full-screen experiences: no floating tab bar over the content.
 const IMMERSIVE_ROUTES = new Set(['KaitoAdventure', 'Kaiji', 'Chapter', 'MangaChapter', 'Reader', 'BazaarReader', 'Chat', 'Browser']);
+// Chapter readers: one screen per chapter (see getId on the stack below).
+const CHAPTER_ROUTES = new Set(['Chapter', 'MangaChapter']);
 // Book readers bring their own slim bar; the app header would eat reading space.
 const NO_NAVBAR_ROUTES = new Set(['Kaiji', 'Chapter', 'MangaChapter', 'Reader', 'BazaarReader', 'Feed', 'Chat', 'Browser']);
 
@@ -549,7 +551,14 @@ const AppContent = ({ setIsStatusBarHidden }) => {
             <>
               <Stack.Screen name="Home" component={GuardedHome} />
               {LAZY_SCREENS.map(([name, getComponent]) => (
-                <Stack.Screen key={name} name={name} getComponent={() => withScreenBoundary(getComponent(), name)} />
+                <Stack.Screen
+                  key={name}
+                  name={name}
+                  getComponent={() => withScreenBoundary(getComponent(), name)}
+                  // each chapter is its own screen, so opening another chapter (next button,
+                  // notification, home) loads it fresh instead of reusing the old one's pages
+                  getId={CHAPTER_ROUTES.has(name) ? ({ params }) => String(params?.chapterId ?? '') : undefined}
+                />
               ))}
             </>
           )}

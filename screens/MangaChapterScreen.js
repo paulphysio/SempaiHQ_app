@@ -1609,7 +1609,9 @@ const MangaChapterScreen = () => {
   const usd = Number(chapterPrice || 0);
   const progress = pages.length ? Math.min(1, currentPage / pages.length) : 0;
 
-  const goChapter = (id) => navigation.navigate('MangaChapter', { mangaId, chapterId: id });
+  // A fresh screen per chapter (like the novel reader): navigate() to the same screen only
+  // swapped the chapter id, so the old pages stayed and just the title changed.
+  const goChapter = (id) => navigation.replace('MangaChapter', { mangaId, chapterId: id });
 
   const balanceStrip = (
     <View style={styles.balanceStrip}>
