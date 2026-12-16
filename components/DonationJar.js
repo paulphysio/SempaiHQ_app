@@ -37,7 +37,14 @@ const CREAM = '#FFF4DE';
 const CREAM_DEEP = '#F5E3BE';
 const INK = '#1D1A2B';
 
-const GOALS = [100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000];
+// The jar is a DAILY goal: it fills toward $500 each day and starts again at midnight West
+// Africa Time (UTC+1). Donations are never blocked — going past the goal is celebrated.
+const DAILY_GOAL = 500;
+const WAT_MS = 3600000;
+const todayStartWAT = () => {
+  const local = new Date(Date.now() + WAT_MS);
+  return new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate()) - WAT_MS);
+};
 const QUICK = { SOL: ['0.05', '0.1', '0.5', '1'], USDC: ['5', '10', '25', '100'], SKR: ['50', '100', '500', '1000'] };
 const money = (n) => `$${Number(n || 0).toLocaleString(undefined, { maximumFractionDigits: n >= 100 ? 0 : 2 })}`;
 
@@ -130,7 +137,7 @@ export default function DonationJar() {
   const publicKey = walletCtx?.wallet?.publicKey || null;
   const signAndSendTransaction = walletCtx?.signAndSendTransaction;
 
-  const [stats, setStats] = useState({ total: 0, donors: 0, recent: [] });
+  const [stats, setStats] = useState({ total: 0, today: 0, donors: 0, recent: [] });
   const [open, setOpen] = useState(false);
   const [currency, setCurrency] = useState('USDC');
   const [amount, setAmount] = useState('');
@@ -147,11 +154,14 @@ export default function DonationJar() {
         .limit(1000);
       const rows = data || [];
       const total = rows.reduce((s, r) => s + (Number(r.usd_value) || 0), 0);
+      const since = todayStartWAT().getTime();
+      const today = rows.reduce((s, r) => s + (new Date(r.created_at).getTime() >= since ? Number(r.usd_value) || 0 : 0), 0);
       const donors = new Set(rows.map((r) => r.wallet).filter(Boolean)).size;
       const recentRows = rows.slice(0, 4);
       const names = await namesFor(recentRows.map((r) => r.wallet));
       setStats({
         total,
+        today,
         donors,
         recent: recentRows.map((r) => ({
           name: names[r.wallet]?.name || (r.wallet ? shortAddress(r.wallet) : 'Someone'),
@@ -165,8 +175,8 @@ export default function DonationJar() {
 
   useEffect(() => { load(); }, [load]);
 
-  const goal = useMemo(() => GOALS.find((g) => g > stats.total) || GOALS[GOALS.length - 1], [stats.total]);
-  const fill = goal ? stats.total / goal : 0;
+  const fill = stats.today / DAILY_GOAL;
+  const smashed = stats.today >= DAILY_GOAL;
 
   const send = async () => {
     const n = parseFloat(amount);
@@ -232,15 +242,15 @@ export default function DonationJar() {
         onPress={() => setOpen(true)}
         style={({ pressed }) => [s.card, pressed && { transform: [{ scale: 0.985 }] }]}
         accessibilityRole="button"
-        accessibilityLabel={`Donation jar: ${money(stats.total)} raised from ${stats.donors} supporters. Tap to donate to SempaiHQ.`}
+        accessibilityLabel={`Donation jar: ${money(stats.today)} of today's ${money(DAILY_GOAL)} goal, ${money(stats.total)} raised in total from ${stats.donors} supporters. Tap to donate to SempaiHQ.`}
       >
         <Jar fill={fill} size={0.62} burst={burst} />
         <View style={{ flex: 1, marginLeft: 12 }}>
           <Text style={s.kicker}>DONATION JAR</Text>
           <Text style={s.title} numberOfLines={1}>Back SempaiHQ</Text>
           <Text style={s.sub} numberOfLines={1}>
-            <Text style={{ color: ORANGE, fontWeight: '900' }}>{money(stats.total)}</Text>
-            {` raised · ${stats.donors} ${stats.donors === 1 ? 'supporter' : 'supporters'}`}
+            <Text style={{ color: ORANGE, fontWeight: '900' }}>{money(stats.today)}</Text>
+            {smashed ? ` today 🎉 · goal ${money(DAILY_GOAL)} smashed` : ` of ${money(DAILY_GOAL)} today`}
           </Text>
           <View style={s.bar}><View style={[s.barFill, { width: `${Math.max(3, Math.min(100, fill * 100))}%` }]} /></View>
         </View>
@@ -270,10 +280,10 @@ export default function DonationJar() {
         <View style={s.hero}>
           <Jar fill={fill} size={1.35} burst={burst} />
           <View style={{ flex: 1, marginLeft: 16 }}>
-            <Text style={s.heroTotal}>{money(stats.total)}</Text>
-            <Text style={s.heroSub}>raised of {money(goal)} goal</Text>
+            <Text style={s.heroTotal}>{money(stats.today)}</Text>
+            <Text style={s.heroSub}>{smashed ? `today — ${money(DAILY_GOAL)} goal smashed 🎉` : `raised today of our ${money(DAILY_GOAL)} daily goal`}</Text>
             <View style={[s.bar, { marginTop: 8 }]}><View style={[s.barFill, { width: `${Math.max(3, Math.min(100, fill * 100))}%` }]} /></View>
-            <Text style={[s.heroSub, { marginTop: 6 }]}>{stats.donors} {stats.donors === 1 ? 'supporter' : 'supporters'}</Text>
+            <Text style={[s.heroSub, { marginTop: 6 }]}>{money(stats.total)} all-time · {stats.donors} {stats.donors === 1 ? 'supporter' : 'supporters'}</Text>
           </View>
         </View>
 
