@@ -57,7 +57,7 @@ const BazaarScreen = () => {
     try {
       const { data, error } = await supabase
         .from('bazaar_books')
-        .select('id, title, author_name, cover_url, file_type, price_usd, sale_enabled, lending_enabled, lend_price_smp, created_at')
+        .select('id, title, author_name, cover_url, file_type, price_usd, sale_enabled, lending_enabled, lend_price_smp, collection, created_at')
         .eq('status', 'active')
         .order('created_at', { ascending: false });
       if (error) throw error;
@@ -112,6 +112,16 @@ const BazaarScreen = () => {
         };
       });
   }, [books, copies, query, filters]);
+
+  // Sempai HQ packs (e.g. "Sempai HQ Public Domain") get their own shelf above new arrivals.
+  const packs = useMemo(() => {
+    const out = new Map();
+    for (const c of cards) {
+      const name = books.find((b) => b.id === c.id)?.collection;
+      if (name) out.set(name, [...(out.get(name) || []), c]);
+    }
+    return [...out.entries()];
+  }, [cards, books]);
 
   const openBook = useCallback((item) => navigation.navigate('BazaarBook', { bookId: item.id }), [navigation]);
   const filtering = !!(query || filters.length);
@@ -185,9 +195,19 @@ const BazaarScreen = () => {
         </>
       ) : null}
 
-      <SectionHeader title={filtering ? 'Results' : 'New arrivals'} count={cards.length} />
+      {!filtering
+        ? packs.map(([name, items]) => (
+            <React.Fragment key={name}>
+              <SectionHeader title={name} count={items.length} action="Access Card" onAction={() => navigation.navigate('HQPass')} />
+              <Text style={[st.packNote, { color: colors.textMuted }]}>Free-to-share classics from Sempai HQ. Borrow them with your HQ Access Card.</Text>
+              <PosterGrid items={items} onOpen={openBook} />
+            </React.Fragment>
+          ))
+        : null}
+
+      <SectionHeader title={filtering ? 'Results' : 'New arrivals'} count={filtering ? cards.length : cards.length - packs.reduce((n, [, i]) => n + i.length, 0)} />
       {cards.length ? (
-        <PosterGrid items={cards} onOpen={openBook} />
+        <PosterGrid items={filtering ? cards : cards.filter((c) => !packs.some(([, i]) => i.includes(c)))} onOpen={openBook} />
       ) : (
         <EmptyState
           icon="store"
@@ -217,6 +237,7 @@ const st = StyleSheet.create({
   meta: { fontSize: 12, marginTop: 3 },
   track: { height: 4, borderRadius: 2, marginTop: 8, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 2 },
+  packNote: { fontSize: 12.5, marginTop: -4, marginBottom: 10 },
 });
 
 export default BazaarScreen;

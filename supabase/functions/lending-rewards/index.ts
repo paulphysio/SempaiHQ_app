@@ -94,9 +94,17 @@ Deno.serve(async (req) => {
   const pool = Math.floor(fees * SHARE);
   if (!lends?.length || pool <= 0) return json({ period, borrows: 0, pool: 0, note: "No borrows this month" });
 
-  // 2) top 3 books by borrow count
+  // 2) top 3 books by borrow count. Sempai HQ's own packs (owned by the platform
+  // wallet) still add their fees to the pool but never take an author's spot.
+  const { data: hqOwner } = await admin.from("users").select("id").eq("wallet_address", PLATFORM_WALLET);
+  const hqIds = (hqOwner || []).map((u: any) => u.id);
+  const { data: hqBooks } = hqIds.length
+    ? await admin.from("bazaar_books").select("id").in("author_id", hqIds)
+    : { data: [] as any[] };
+  const hqBookIds = new Set((hqBooks || []).map((b: any) => b.id));
   const counts = new Map<string, number>();
-  for (const l of lends) counts.set(l.book_id, (counts.get(l.book_id) || 0) + 1);
+  for (const l of lends) if (!hqBookIds.has(l.book_id)) counts.set(l.book_id, (counts.get(l.book_id) || 0) + 1);
+  if (!counts.size) return json({ period, borrows: lends.length, pool, note: "Only Sempai HQ books were borrowed" });
   const top = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, TOP_N);
   const topTotal = top.reduce((n, [, c]) => n + c, 0);
 

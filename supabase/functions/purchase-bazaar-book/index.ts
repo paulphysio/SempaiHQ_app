@@ -303,7 +303,8 @@ serve(withCors(async (req) => {
       .eq("id", book.author_id)
       .maybeSingle();
     if (!author?.wallet_address) return json({ error: "Author wallet not found" }, 500);
-    if (author.wallet_address === HQ_WALLET) return json({ error: "Invalid author wallet" }, 500);
+    // Sempai HQ's own packs (public-domain books) are lend-only; selling one would pay HQ as "author".
+    if (author.wallet_address === HQ_WALLET && type !== "lend") return json({ error: "Invalid author wallet" }, 500);
 
     if (type === "lend") {
       const { data: passEnd } = await supabaseAdmin.rpc("hq_pass_expiry", { p_user: buyer.id });

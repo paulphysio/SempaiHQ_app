@@ -405,6 +405,7 @@ const BazaarBookScreen = () => {
             fileType ? { label: fileType, icon: 'file-alt' } : null,
             book.sale_enabled ? { label: '$' + priceUsd.toFixed(2), icon: 'tag', color: colors.accent } : null,
             book.lending_enabled ? { label: 'Lend ' + formatCount(lendPrice), icon: 'key', color: colors.gold } : null,
+            book.collection ? { label: book.collection, icon: 'certificate', color: colors.accent } : null,
             copiesLabel ? { label: copiesLabel, icon: soldOut ? 'ban' : 'layer-group', color: soldOut ? colors.danger : colors.textSecondary } : null,
           ]}
           primary={primary}
@@ -416,6 +417,12 @@ const BazaarBookScreen = () => {
           isDark={isDark}
         >
           <Card style={{ marginTop: space.lg }} tint>
+            {book.collection && !hasAccess && !isAuthor ? (
+              <View style={{ marginBottom: space.md }}>
+                <Text style={cardTitle}>{book.collection} pack</Text>
+                <Text style={cardNote}>A free-to-share classic, published by Sempai HQ. Your HQ Access Card lets you borrow it.</Text>
+              </View>
+            ) : null}
             {pendingRecord ? (
               <View style={{ marginBottom: space.md }}>
                 <Text style={cardTitle}>Payment sent — finishing up</Text>
