@@ -331,7 +331,8 @@ const actions: Record<string, (ctx: Ctx, p: any) => Promise<unknown>> = {
     const currency = String(p.currency || "");
     if (!myWallets.has(wallet)) throw new Refuse("That wallet isn't yours");
     if (!signature) throw new Refuse("Missing payment");
-    if (!["SOL", "USDC", "SMP"].includes(currency)) throw new Refuse("Pay with SOL, USDC or SMP");
+    // The app offers USDC, SOL, SKR; SMP stays accepted for older app versions.
+    if (!["SOL", "USDC", "SKR", "SMP"].includes(currency)) throw new Refuse("Pay with USDC, SOL or SKR");
 
     const { data: used } = await admin.from("hq_passes").select("user_id, expires_at").eq("tx_signature", signature).maybeSingle();
     if (used) {

@@ -1,5 +1,5 @@
 // HQ Access Pass: $1 for 30 days. Borrow Bazaar books (5 a week, 7-day loans) and enter Kaiji
-// tournaments (Friday–Sunday). Pay in SOL, USDC or SMP at the live price.
+// tournaments (Friday–Sunday). Pay in USDC, SOL or SKR at the live price.
 import React, { useCallback, useContext, useState } from 'react';
 import { View, Text, ScrollView, Image, ActivityIndicator } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -125,7 +125,7 @@ export default function HQPassScreen() {
         {/* pay */}
         <GelGlass radius={28} glow={false} padding={18} style={{ marginTop: 16 }}>
           <Text style={{ color: colors.textSecondary, fontWeight: '700', fontSize: 13, marginLeft: 4 }}>Pay with</Text>
-          <GelChips options={['USDC', 'SOL', 'SMP']} value={currency} onChange={setCurrency} style={{ marginTop: 8 }} />
+          <GelChips options={['USDC', 'SOL', 'SKR']} value={currency} onChange={setCurrency} style={{ marginTop: 8 }} />
           <GelInset style={{ marginTop: 14 }}>
             <GelRow label="Price" value={`$${HQ_PASS_USD.toFixed(2)}`} />
             <GelRow label="You pay" value={`${fmt(amount, currency)} ${currency}`} strong />

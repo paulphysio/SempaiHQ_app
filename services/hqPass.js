@@ -1,6 +1,6 @@
 // HQ Access Pass — $1 for 30 days (renewing adds 30 days to the current pass).
 // Needed to borrow Bazaar books (5 per week, 7-day loans) and to enter Kaiji tournaments (Fri–Sun).
-// Paid to the platform wallet in SOL, USDC or SMP at the live price, tagged "hqpass:<account id>";
+// Paid to the platform wallet in USDC, SOL or SKR at the live price, tagged "hqpass:<account id>";
 // the server checks the payment on-chain before turning the pass on (reader-actions → hq_pass_buy).
 import { Connection, PublicKey, SystemProgram, Transaction, TransactionInstruction } from '@solana/web3.js';
 import {
@@ -8,7 +8,7 @@ import {
   createAssociatedTokenAccountInstruction,
   createTransferInstruction,
 } from '@solana/spl-token';
-import { RPC_URL, USDC_MINT_ADDRESS, SMP_MINT_ADDRESS } from '../constants';
+import { RPC_URL, USDC_MINT_ADDRESS, SKR_MINT_ADDRESS, SKR_DECIMALS } from '../constants';
 import { readerAction } from './readerActions';
 import { myId } from './chat';
 
@@ -36,15 +36,13 @@ export async function lendCheck() {
 /** What $1 costs right now in each currency (token amounts). */
 export async function passQuotes() {
   const out = { USDC: HQ_PASS_USD };
+  const SKR = SKR_MINT_ADDRESS.toString();
   try {
-    const j = await (await fetch(`https://lite-api.jup.ag/price/v3?ids=${SOL_MINT}`)).json();
-    const p = Number(j?.[SOL_MINT]?.usdPrice);
-    if (p > 0) out.SOL = (HQ_PASS_USD / p) * BUFFER;
-  } catch { /* unavailable */ }
-  try {
-    const j = await (await fetch(`https://lite-api.jup.ag/ultra/v1/order?inputMint=${USDC_MINT_ADDRESS.toString()}&outputMint=${SMP_MINT_ADDRESS.toString()}&amount=1000000`)).json();
-    const smpPerUsd = Number(j?.outAmount) / 1e6;
-    if (smpPerUsd > 0) out.SMP = Math.ceil(smpPerUsd * HQ_PASS_USD * BUFFER);
+    const j = await (await fetch(`https://lite-api.jup.ag/price/v3?ids=${SOL_MINT},${SKR}`)).json();
+    const sol = Number(j?.[SOL_MINT]?.usdPrice);
+    if (sol > 0) out.SOL = (HQ_PASS_USD / sol) * BUFFER;
+    const skr = Number(j?.[SKR]?.usdPrice);
+    if (skr > 0) out.SKR = Math.ceil((HQ_PASS_USD / skr) * BUFFER);
   } catch { /* unavailable */ }
   return out;
 }
@@ -58,13 +56,15 @@ export async function buyPass({ wallet, currency, amount, signAndSendTransaction
   if (currency === 'SOL') {
     tx.add(SystemProgram.transfer({ fromPubkey: owner, toPubkey: PLATFORM, lamports: Math.ceil(amount * 1e9) }));
   } else {
-    const mint = currency === 'USDC' ? USDC_MINT_ADDRESS : SMP_MINT_ADDRESS;
+    if (currency !== 'USDC' && currency !== 'SKR') throw new Error('Pay with USDC, SOL or SKR');
+    const mint = currency === 'USDC' ? USDC_MINT_ADDRESS : SKR_MINT_ADDRESS;
+    const decimals = currency === 'USDC' ? 6 : SKR_DECIMALS;
     const from = getAssociatedTokenAddressSync(mint, owner);
     const to = getAssociatedTokenAddressSync(mint, PLATFORM, true);
     const [fromInfo, toInfo] = await connection.getMultipleAccountsInfo([from, to]);
     if (!fromInfo) throw new Error(`You don't have any ${currency} yet.`);
     if (!toInfo) tx.add(createAssociatedTokenAccountInstruction(owner, to, PLATFORM, mint));
-    tx.add(createTransferInstruction(from, to, owner, BigInt(Math.ceil(amount * 1e6))));
+    tx.add(createTransferInstruction(from, to, owner, BigInt(Math.ceil(amount * 10 ** decimals))));
   }
   tx.add(new TransactionInstruction({ keys: [{ pubkey: owner, isSigner: true, isWritable: false }], programId: MEMO, data: Buffer.from(`hqpass:${me}`, 'utf8') }));
   const { blockhash } = await connection.getLatestBlockhash('confirmed');
