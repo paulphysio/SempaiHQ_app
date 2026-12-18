@@ -364,6 +364,36 @@ const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
     }
   },
 
+  // Kaiji Tourney reminders (pg_cron): Friday–Sunday, 09:00 and 20:00 WAT, with sound, to every
+  // phone with notifications on (anyone who muted Kaiji is skipped). record = { slot: 'morning' | 'night' }.
+  async kaiji_weekend(r) {
+    const slot = r?.slot === 'night' ? 'night' : 'morning';
+    const wat = new Date(Date.now() + 60 * 60 * 1000); // WAT = UTC+1
+    const dow = wat.getUTCDay(); // 5 Fri, 6 Sat, 0 Sun
+    if (![5, 6, 0].includes(dow)) return;
+    if (!(await once(`kaiji-weekend:${wat.toISOString().slice(0, 10)}:${slot}`))) return; // never twice
+    const day = dow === 5 ? 'Day 1' : dow === 6 ? 'Day 2' : 'Final day';
+    const msg = slot === 'morning'
+      ? {
+          title: `🏆 Kaiji Tourney · ${day} is live`,
+          body: dow === 0
+            ? 'Last day of the weekend knockout. Enter with your HQ Access Card and play for SKR prizes.'
+            : 'The weekend knockout runs till Sunday night. Enter with your HQ Access Card and play for SKR prizes.',
+        }
+      : {
+          title: dow === 0 ? '⏳ Kaiji Tourney ends at midnight' : `🌙 Kaiji Tourney · ${day} tonight`,
+          body: dow === 0 ? 'Last call: get your final games in before the knockout closes.' : 'Get a few games in before bed. The knockout runs till Sunday night.',
+        };
+    const ids: string[] = [];
+    for (let from = 0; ; from += 1000) {
+      const { data } = await admin.from('users').select('id').like('push_token', 'Expo%').range(from, from + 999);
+      ids.push(...(data || []).map((u: any) => u.id));
+      if (!data || data.length < 1000) break;
+    }
+    const res = await sendPush(admin, ids, { ...msg, data: { type: 'kaiji' }, category: 'kaiji', collapseId: `kaiji-weekend-${slot}` });
+    console.log('[kaiji_weekend]', slot, day, 'sent', res?.sent ?? 0);
+  },
+
   // Hourly (pg_cron): remove chat files whose time is up — saved by the recipient's phone,
   // expired (Community 14 days, private 30), deleted for everyone, or orphaned.
   async chat_media_sweep() {
