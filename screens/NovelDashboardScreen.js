@@ -13,7 +13,7 @@ import * as Network from 'expo-network';
 import { LinearGradient } from 'expo-linear-gradient';
 import ChapterEditor from '../components/editor/ChapterEditor';
 import { plainText } from '../utils/richText';
-import { draftKey, loadDraft, clearDraft, listDrafts, timeSince } from '../services/drafts';
+import { draftKey, loadDraft, saveDraft, clearDraft, listDrafts, timeSince } from '../services/drafts';
 import { cacheSet, cacheValue } from '../services/localCache';
 import { useOnline } from '../hooks/useOnline';
 import { FontAwesome5 } from '@expo/vector-icons';
@@ -82,9 +82,12 @@ const hours = Array.from({ length: 24 }, (_, i) => i.toString().padStart(2, '0')
 const minutes = Array.from({ length: 60 }, (_, i) => i.toString().padStart(2, '0'));
 
 // Function to validate date
+// Built from numbers, not a "2026-12-20 10:00" string (phone JS engines may refuse that format).
+const dateOf = (year, month, day, hour, minute) =>
+  new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute));
+
 const validateDate = (year, month, day, hour, minute) => {
-  const dateString = `${year}-${month}-${day} ${hour}:${minute}`;
-  const date = new Date(dateString);
+  const date = dateOf(year, month, day, hour, minute);
   if (isNaN(date.getTime())) return false;
 
   // Check if date is valid (e.g., not Feb 30)
@@ -98,8 +101,7 @@ const validateDate = (year, month, day, hour, minute) => {
 // Function to convert selections to ISO string
 const selectionsToISO = (year, month, day, hour, minute) => {
   if (!year || !month || !day || !hour || !minute) return null;
-  const dateString = `${year}-${month}-${day} ${hour}:${minute}`;
-  const date = new Date(dateString);
+  const date = dateOf(year, month, day, hour, minute);
   return isNaN(date.getTime()) ? null : date.toISOString();
 };
 
@@ -412,8 +414,12 @@ const NovelDashboardScreen = () => {
         toast.error('Please select all date and time components for the advance chapter.');
         return;
       }
-      if (!validateDate(year, month, day, hour, minute)) {
-        toast.error('Invalid or past release date. Please select a valid future date.');
+      const stored = editChapterIndex !== null
+        ? (advanceChapters.find((c) => c.index === editChapterIndex) || {}).free_release_date
+        : null;
+      const unchanged = stored && selectionsToISO(year, month, day, hour, minute) === new Date(stored).toISOString();
+      if (!unchanged && !validateDate(year, month, day, hour, minute)) {
+        toast.error('Pick a release date in the future.');
         return;
       }
     }
@@ -469,6 +475,28 @@ const NovelDashboardScreen = () => {
     setChapterReleaseDate({ year: '', month: '', day: '', hour: '', minute: '' });
     clearDraft(draftKey({ novelId: selectedNovel?.id, chapterIndex: editChapterIndex }));
     setPendingDraft(null);
+  };
+
+  // Keep an unfinished chapter off the novel: it goes to the writer's account (and this phone),
+  // readers never see it, and it opens from "Your drafts" on any phone.
+  const handleSaveDraft = async () => {
+    if (!newChapterTitle.trim() && !newChapterContent.trim()) {
+      toast.error('Write something first.');
+      return;
+    }
+    const d = await saveDraft(currentDraftKey, { title: newChapterTitle, content: newChapterContent });
+    if (!d) {
+      toast.error("Couldn't save the draft — try again.");
+      return;
+    }
+    toast.success(d.synced ? 'Draft saved to your account — open it on any phone.' : 'Draft saved on this phone (it will reach your account when you are online).');
+    setNewChapterTitle('');
+    setNewChapterContent('');
+    setNewChapterIsAdvance(false);
+    setChapterReleaseDate({ year: '', month: '', day: '', hour: '', minute: '' });
+    setEditChapterIndex(null);
+    setPendingDraft(null);
+    refreshDeviceDrafts();
   };
 
   const handleEditChapter = (index) => {
@@ -629,16 +657,7 @@ const NovelDashboardScreen = () => {
       return;
     }
 
-    // Validate advance chapters' release dates
-    for (const chapter of advanceChapters) {
-      if (chapter.is_advance && chapter.free_release_date) {
-        const { year, month, day, hour, minute } = parseISOToSelections(chapter.free_release_date);
-        if (!validateDate(year, month, day, hour, minute)) {
-          toast.error(`Invalid or past release date for chapter ${chapter.index + 1}. Please select a valid future date.`);
-          return;
-        }
-      }
-    }
+    // Advance chapters whose date has passed are simply released — they never block saving.
 
     setLoading(true);
     try {
@@ -895,10 +914,11 @@ const NovelDashboardScreen = () => {
             <View style={[ss.badge, { backgroundColor: `rgba(${colors.goldRgb},0.16)` }]}>
               <FontAwesome5 name="star" size={8} color={colors.gold} solid />
               <Text style={[ss.badgeText, { color: colors.gold }]}>
-                Advance · free{' '}
-                {advanceInfo.free_release_date
-                  ? new Date(advanceInfo.free_release_date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-                  : 'TBD'}
+                {advanceInfo.free_release_date && new Date(advanceInfo.free_release_date) <= new Date()
+                  ? `Released ${new Date(advanceInfo.free_release_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`
+                  : `Advance · opens ${advanceInfo.free_release_date
+                      ? new Date(advanceInfo.free_release_date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                      : 'date not set'}`}
               </Text>
             </View>
           ) : null}
@@ -1080,10 +1100,11 @@ const NovelDashboardScreen = () => {
             </Card>
           ) : null}
 
-          {/* drafts saved on this phone */}
+          {/* drafts: this phone + the writer's account (any phone) */}
           {deviceDrafts.length ? (
             <>
-              <SectionHeader title="Drafts on this phone" count={deviceDrafts.length} />
+              <SectionHeader title="Your drafts" count={deviceDrafts.length} />
+              <Text style={ss.note}>Unpublished — readers can't see these. Saved to your account, so they open on any phone.</Text>
               {deviceDrafts.slice(0, 6).map((d) => {
                 const novel = d.novelId === 'new' ? null : novelsList.find((n) => n.id === d.novelId);
                 const where = d.novelId === 'new'
@@ -1275,11 +1296,28 @@ const NovelDashboardScreen = () => {
               value={newChapterIsAdvance}
               onChange={setNewChapterIsAdvance}
               label="Advance chapter"
-              sub="Readers pay to read early; it becomes free on the release date."
+              sub="Badge holders and subscribers read it early. On the release date it opens to everyone at the normal chapter price."
               style={{ marginTop: space.lg }}
             />
             {newChapterIsAdvance ? (
-              <Field label="Free on" style={{ marginTop: space.sm }}>
+              <Field label="Opens to everyone on" style={{ marginTop: space.sm }}>
+                <View style={ss.presetRow}>
+                  {[['Tomorrow', 1], ['In 3 days', 3], ['In a week', 7], ['In 2 weeks', 14]].map(([label, daysAhead]) => (
+                    <Pressable
+                      key={label}
+                      onPress={() => {
+                        const d = new Date(Date.now() + daysAhead * 86400000);
+                        d.setMinutes(0, 0, 0);
+                        setChapterReleaseDate(parseISOToSelections(d.toISOString()));
+                      }}
+                      style={({ pressed }) => [ss.preset, { borderColor: `${colors.gold}88`, backgroundColor: `rgba(${colors.goldRgb},${pressed ? 0.22 : 0.1})` }]}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Release ${label.toLowerCase()}`}
+                    >
+                      <Text style={[ss.presetText, { color: colors.gold }]}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
                 {renderDatePicker('Chapter', chapterReleaseDate, setChapterReleaseDate)}
               </Field>
             ) : null}
@@ -1289,6 +1327,14 @@ const NovelDashboardScreen = () => {
                 icon={editChapterIndex !== null ? 'check' : 'plus'}
                 label={editChapterIndex !== null ? 'Update chapter' : 'Add chapter'}
                 onPress={handleAddChapter}
+                styles={kit}
+                colors={colors}
+                isDark={isDark}
+              />
+              <ActionButton
+                icon="cloud-upload-alt"
+                label="Save as draft"
+                onPress={handleSaveDraft}
                 styles={kit}
                 colors={colors}
                 isDark={isDark}
@@ -1478,6 +1524,9 @@ const makeStudioStyles = (c, isDark) =>
     badgeText: { fontSize: 10, fontWeight: '800' },
     handle: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
     draftBanner: { flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, marginTop: space.md, borderRadius: radius.md, borderWidth: 1 },
+    presetRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+    preset: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 999, borderWidth: 1 },
+    presetText: { fontSize: 12.5, fontWeight: '700' },
     pagePreview: {
       minHeight: 190,
       padding: 16,

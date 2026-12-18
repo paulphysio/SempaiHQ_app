@@ -1128,7 +1128,11 @@ const ChapterScreen = () => {
       }
       setNovel(data);
       setAdvanceInfo(
-        data.advance_chapters?.find((c) => c.index === parseInt(chapter)) || {
+        (() => {
+          const row = data.advance_chapters?.find((c) => c.index === parseInt(chapter));
+          // a released advance chapter is an ordinary chapter
+          return row && !(row.free_release_date && new Date(row.free_release_date) <= new Date()) ? row : null;
+        })() || {
           is_advance: false,
           free_release_date: null,
         }
@@ -1772,6 +1776,15 @@ const ChapterScreen = () => {
       return;
     }
 
+    // Writers never pay to read their own work (the server's chapter-text gives the author every chapter).
+    if (userId && novelData?.user_id && userId === novelData.user_id) {
+      setIsLocked(false);
+      setCanUnlockNextThree(true);
+      setIsAdvanceChapter(false);
+      setIsUnlockedViaSubscription(false);
+      return;
+    }
+
     if (!walletAddress || !novelData?.id || chapterNum === undefined) {
       setIsLocked(true);
       setCanUnlockNextThree(true);
@@ -1797,10 +1810,13 @@ const ChapterScreen = () => {
         return;
       }
 
-      const advanceInfo = novelData.advance_chapters?.find((c) => c.index === chapterNum) || {
+      const advanceRow = novelData.advance_chapters?.find((c) => c.index === chapterNum) || {
         is_advance: false,
         free_release_date: null,
       };
+      // Once its release date passes, an advance chapter is an ordinary chapter (normal price).
+      const released = !!advanceRow.free_release_date && new Date(advanceRow.free_release_date) <= new Date();
+      const advanceInfo = { ...advanceRow, is_advance: !!advanceRow.is_advance && !released };
       setIsAdvanceChapter(advanceInfo.is_advance);
       setIsUnlockedViaSubscription(false);
 
@@ -2725,7 +2741,7 @@ const ChapterScreen = () => {
   const smpCost = (SMP_READ_COST / 10 ** SMP_DECIMALS).toLocaleString();
   const lockedMessage =
     advanceInfo?.is_advance && advanceInfo?.free_release_date
-      ? `Free for everyone on ${new Date(advanceInfo.free_release_date).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.`
+      ? `It opens to everyone on ${new Date(advanceInfo.free_release_date).toLocaleDateString(undefined, { month: 'long', day: 'numeric' })}.`
       : 'Unlock it once and it’s yours to read anytime.';
   const pSize = 18 * fontScale;
 

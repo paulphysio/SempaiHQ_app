@@ -1,21 +1,73 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { supabase } from './supabaseClient';
+import { myId } from './chat';
 
 /*
- * Offline-first writing drafts. Everything lives on the device (AsyncStorage),
- * so writers never lose work to a dropped connection, a crash or closing the
- * app. Every function is safe to call anywhere — failures are logged, never
- * thrown.
+ * Writing drafts: saved on the device first (AsyncStorage), so writers never lose
+ * work to a dropped connection, a crash or closing the app — then copied to the
+ * writer's account (writer_drafts), so a half-written chapter follows them to any
+ * phone or the web. Readers never see drafts. Every function is safe to call
+ * anywhere — failures are logged, never thrown.
  *
  *   key  = draftKey({ novelId, chapterIndex })   e.g. "novel:abc:ch:new"
- *   saveDraft(key, { title, content })
- *   loadDraft(key) → { title, content, updatedAt } | null
+ *   saveDraft(key, { title, content }) → { title, content, updatedAt, synced }
+ *   loadDraft(key) → { title, content, updatedAt } | null   (newest of phone / account)
  *   clearDraft(key)
+ *   listDrafts() → phone + account drafts, newest first
  */
 const PREFIX = 'sempai_draft:';
 const INDEX = 'sempai_draft_index';
 
 export const draftKey = ({ novelId, chapterIndex }) =>
   `novel:${novelId || 'new'}:ch:${chapterIndex === null || chapterIndex === undefined ? 'new' : chapterIndex}`;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const parseKey = (key) => {
+  const m = String(key || '').match(/^novel:(.+):ch:(.+)$/);
+  return m ? { novelId: m[1], chapterIndex: m[2] === 'new' ? null : Number(m[2]) } : null;
+};
+
+/* ── account copy (writer_drafts) ── */
+const cloudSave = async (key, d) => {
+  try {
+    const me = await myId();
+    if (!me) return false;
+    const p = parseKey(key) || {};
+    const { error } = await supabase.from('writer_drafts').upsert({
+      user_id: me,
+      draft_key: key,
+      novel_id: UUID.test(p.novelId || '') ? p.novelId : null,
+      chapter_index: Number.isInteger(p.chapterIndex) ? p.chapterIndex : null,
+      title: d.title,
+      content: d.content,
+      updated_at: new Date(d.updatedAt).toISOString(),
+    }, { onConflict: 'user_id,draft_key' });
+    if (error) throw error;
+    return true;
+  } catch (e) {
+    console.warn('[drafts] account save failed (kept on this phone):', e?.message || e);
+    return false;
+  }
+};
+const cloudLoad = async (key) => {
+  try {
+    const me = await myId();
+    if (!me) return null;
+    const { data } = await supabase.from('writer_drafts').select('title, content, updated_at')
+      .eq('user_id', me).eq('draft_key', key).maybeSingle();
+    return data ? { title: data.title || '', content: data.content || '', updatedAt: Date.parse(data.updated_at) || 0 } : null;
+  } catch {
+    return null;
+  }
+};
+const cloudDelete = async (key) => {
+  try {
+    const me = await myId();
+    if (me) await supabase.from('writer_drafts').delete().eq('user_id', me).eq('draft_key', key);
+  } catch {
+    /* the phone copy is gone; the account copy is cleaned next time */
+  }
+};
 
 const readIndex = async () => {
   try {
@@ -35,14 +87,15 @@ export const saveDraft = async (key, { title = '', content = '' }) => {
     await AsyncStorage.setItem(PREFIX + key, JSON.stringify(draft));
     const index = await readIndex();
     if (!index.includes(key)) await AsyncStorage.setItem(INDEX, JSON.stringify([key, ...index].slice(0, 100)));
-    return draft;
+    const synced = await cloudSave(key, draft);
+    return { ...draft, synced };
   } catch (e) {
     console.warn('[drafts] save failed:', e?.message || e);
     return null;
   }
 };
 
-export const loadDraft = async (key) => {
+const loadLocal = async (key) => {
   try {
     const raw = await AsyncStorage.getItem(PREFIX + key);
     if (!raw) return null;
@@ -54,7 +107,16 @@ export const loadDraft = async (key) => {
   }
 };
 
+/** The newest copy: this phone's, or the one saved to the account from another device. */
+export const loadDraft = async (key) => {
+  const [local, cloud] = await Promise.all([loadLocal(key), cloudLoad(key)]);
+  const c = cloud && (cloud.title || cloud.content) ? cloud : null;
+  if (c && (!local || c.updatedAt > (local.updatedAt || 0))) return { ...c, fromAccount: true };
+  return local;
+};
+
 export const clearDraft = async (key) => {
+  cloudDelete(key);
   try {
     await AsyncStorage.removeItem(PREFIX + key);
     const index = await readIndex();
@@ -69,6 +131,35 @@ export const clearDraft = async (key) => {
  * [{ key, novelId ('new' for a new manuscript), chapterIndex (number | null), title, content, updatedAt }]
  */
 export const listDrafts = async () => {
+  const [local, cloud] = await Promise.all([listLocalDrafts(), listCloudDrafts()]);
+  const byKey = new Map();
+  for (const d of [...cloud, ...local]) {
+    const have = byKey.get(d.key);
+    if (!have || d.updatedAt > have.updatedAt) byKey.set(d.key, d);
+  }
+  return [...byKey.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+};
+
+const listCloudDrafts = async () => {
+  try {
+    const me = await myId();
+    if (!me) return [];
+    const { data, error } = await supabase.from('writer_drafts').select('draft_key, title, content, updated_at')
+      .eq('user_id', me).order('updated_at', { ascending: false }).limit(100);
+    if (error) throw error;
+    return (data || []).map((r) => {
+      const p = parseKey(r.draft_key);
+      return p && (r.title || r.content)
+        ? { key: r.draft_key, ...p, title: r.title || '', content: r.content || '', updatedAt: Date.parse(r.updated_at) || 0, fromAccount: true }
+        : null;
+    }).filter(Boolean);
+  } catch (e) {
+    console.warn('[drafts] account list failed:', e?.message || e);
+    return [];
+  }
+};
+
+const listLocalDrafts = async () => {
   try {
     const keys = await readIndex();
     if (!keys.length) return [];

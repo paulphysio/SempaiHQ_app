@@ -154,6 +154,7 @@ const ChapterEditor = ({
   const [text, setText] = useState(initialContent); // the chapter, in the stored format
   const [prefs, setPrefs] = useState({ fontSize: 17, goal: 2000 });
   const [savedAt, setSavedAt] = useState(null);
+  const [synced, setSynced] = useState(false); // the last save reached the writer's account
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceWith, setReplaceWith] = useState('');
@@ -183,6 +184,7 @@ const ChapterEditor = ({
     setFindOpen(false);
     setRibbonOpen(false);
     setSavedAt(null);
+    setSynced(false);
     loadWriterPrefs().then((p) => alive && setPrefs(p));
 
     if (draftKey) {
@@ -191,17 +193,19 @@ const ChapterEditor = ({
         const same = draft.content === initialContent && draft.title === initialTitle;
         if (same) {
           setSavedAt(draft.updatedAt);
+          setSynced(!!draft.fromAccount);
           return;
         }
         const restore = () => {
           setTitle(draft.title || initialTitle);
           loadIntoPage(draft.content || '');
           setSavedAt(draft.updatedAt);
-          toast.success(`Draft restored — saved ${timeSince(draft.updatedAt)}`);
+          setSynced(!!draft.fromAccount);
+          toast.success(`Draft restored — saved ${timeSince(draft.updatedAt)}${draft.fromAccount ? ' (from your account)' : ''}`);
         };
         if (!initialContent.trim() && !initialTitle.trim()) restore();
         else
-          gelAlert('Unsaved draft found', `You have a newer draft on this device (${timeSince(draft.updatedAt)}). Restore it?`, [
+          gelAlert('Unsaved draft found', `You have a newer draft ${draft.fromAccount ? 'saved to your account' : 'on this device'} (${timeSince(draft.updatedAt)}). Restore it?`, [
             { text: 'Keep current', style: 'cancel' },
             { text: 'Restore draft', onPress: restore },
           ]);
@@ -220,7 +224,10 @@ const ChapterEditor = ({
     clearTimeout(saveTimer.current);
     if (!draftKey) return;
     const d = await saveDraft(draftKey, { title: latest.current.title, content: latest.current.text });
-    if (d) setSavedAt(d.updatedAt);
+    if (d) {
+      setSavedAt(d.updatedAt);
+      setSynced(!!d.synced);
+    }
   }, [draftKey]);
 
   useEffect(() => {
@@ -419,7 +426,9 @@ const ChapterEditor = ({
               <View style={styles.savedRow}>
                 <View style={[styles.savedDot, { backgroundColor: savedAt ? colors.success : colors.textFaint }]} />
                 <Text style={styles.savedText} numberOfLines={1}>
-                  {savedAt ? `Saved on device · ${timeSince(savedAt)}` : 'Autosaves on this device'}
+                  {savedAt
+                    ? `${synced ? 'Saved to your account' : 'Saved on this phone'} · ${timeSince(savedAt)}`
+                    : 'Autosaves to your account'}
                 </Text>
               </View>
             </View>

@@ -449,7 +449,9 @@ const NovelDetailScreen = () => {
         keyExtractor={([chapterId]) => `chapter-${chapterId}`}
         renderItem={({ item: [chapterId, title] }) => {
           const index = parseInt(chapterId, 10);
-          const advance = novel?.advance_chapters?.find((ch) => ch.index === index)?.is_advance === true;
+          const adv = novel?.advance_chapters?.find((ch) => ch.index === index);
+          // "Advance" only until the release date; after that it's an ordinary chapter
+          const advance = adv?.is_advance === true && !(adv.free_release_date && new Date(adv.free_release_date) <= new Date());
           return (
             <View style={styles.rowWrap}>
               <ChapterRow

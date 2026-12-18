@@ -498,6 +498,11 @@ const MangaChapterScreen = () => {
 
   const checkAccess = useCallback(async (userId, mangaData, chapterData) => {
     console.log('checkAccess called with:', { userId, mangaId: mangaData?.id, chapterId: chapterData?.id });
+    // Artists never pay to read their own work (manga-chapter-pages serves the owner every page).
+    if (userId && mangaData?.user_id && userId === mangaData.user_id) {
+      setIsLocked(false);
+      return;
+    }
     if (!mangaData || !chapterData || !isWalletConnected) {
       console.log('checkAccess: Missing data or wallet not connected');
       setIsLocked(true);
