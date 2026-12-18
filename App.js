@@ -58,11 +58,11 @@ const GuardedHome = withScreenBoundary(HomeScreen, 'Home');
 const GuardedSignIn = withScreenBoundary(SignIn, 'SignIn');
 
 // Full-screen experiences: no floating tab bar over the content.
-const IMMERSIVE_ROUTES = new Set(['KaitoAdventure', 'Kaiji', 'Chapter', 'MangaChapter', 'Reader', 'BazaarReader', 'Chat', 'Browser']);
+const IMMERSIVE_ROUTES = new Set(['KaitoAdventure', 'Kaiji', 'Chapter', 'MangaChapter', 'Reader', 'BazaarReader', 'Chat', 'Browser', 'FeedPost']);
 // Chapter readers: one screen per chapter (see getId on the stack below).
 const CHAPTER_ROUTES = new Set(['Chapter', 'MangaChapter']);
 // Book readers bring their own slim bar; the app header would eat reading space.
-const NO_NAVBAR_ROUTES = new Set(['Kaiji', 'Chapter', 'MangaChapter', 'Reader', 'BazaarReader', 'Feed', 'Chat', 'Browser']);
+const NO_NAVBAR_ROUTES = new Set(['Kaiji', 'Chapter', 'MangaChapter', 'Reader', 'BazaarReader', 'Feed', 'FeedPost', 'FeedProfile', 'Chat', 'Browser']);
 
 // Keep the native splash up until fonts + auth are ready, instead of flashing
 // a blank screen while the app boots.
@@ -95,6 +95,8 @@ const LAZY_SCREENS = [
   ['Feed', () => require('./screens/FeedScreen').default],
   ['Crazy Corner', () => require('./screens/FeedScreen').default],
   ['FeedScreen', () => require('./screens/FeedScreen').default],
+  ['FeedPost', () => require('./screens/FeedPostScreen').default],
+  ['FeedProfile', () => require('./screens/FeedProfileScreen').default],
   ['Ramp', () => require('./screens/RampScreen').default],
   ['NotificationSettings', () => require('./screens/NotificationSettingsScreen').default],
   ['Browser', () => require('./screens/BrowserScreen').default],
@@ -451,7 +453,7 @@ const AppContent = ({ setIsStatusBarHidden }) => {
           else if (data.type === 'admin_payouts') navigationRef.navigate('Admin', { tab: 'payouts' });
           else if (data.type === 'dm' && data.userId) navigationRef.navigate('Chat', { userId: data.userId });
           else if (data.type === 'community') navigationRef.navigate('Chat', { chatId: 'group' });
-          else if (data.type === 'feed_post' && data.postId) navigationRef.navigate('Feed', { postId: data.postId });
+          else if (data.type === 'feed_post' && data.postId) navigationRef.navigate('FeedPost', { postId: data.postId });
           else if (data.type === 'profile' && data.userId) navigationRef.navigate('Profile', { userId: data.userId });
           else if (data.type === 'bazaar_book' && data.bookId) navigationRef.navigate('BazaarBook', { bookId: data.bookId });
           else if (data.type === 'money') navigationRef.navigate('DAOGovernance', { category: data.category || 'all' });

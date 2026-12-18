@@ -15,7 +15,11 @@ export const SITE_URL = 'https://sempaihq.com';
 const POST_FIELDS =
   'id, user_id, content, image_url, image_urls, gif_url, likes_count, comments_count, shares_count, created_at, ' +
   'author:users(id, name, image, isWriter, isArtist)';
-const REPLY_FIELDS = 'id, post_id, user_id, content, likes_count, created_at, author:users(id, name, image, isWriter, isArtist)';
+const AUTHOR = 'author:users(id, name, image, isWriter, isArtist)';
+// Replies are flat (no parent column yet): answering a reply starts with @their name, as on early X.
+const REPLY_FIELDS = `id, post_id, user_id, content, likes_count, created_at, ${AUTHOR}`;
+const REPOST_FIELDS = `id, user_id, created_at, reposter:users(id, name, image, isWriter, isArtist), post:feed_posts(${POST_FIELDS})`;
+export const APP_URL = 'https://app.sempaihq.com';
 
 /** The signed-in person's id, or null for guests / expired sessions. */
 export async function currentUserId() {
@@ -123,9 +127,10 @@ export async function fetchReplies(postId) {
 }
 
 export async function addReply(userId, postId, content) {
+  const row = { post_id: postId, user_id: userId, content: content.trim() };
   const { data, error } = await supabase
     .from('feed_comments')
-    .insert({ post_id: postId, user_id: userId, content: content.trim() })
+    .insert(row)
     .select(REPLY_FIELDS)
     .single();
   if (error) throw error;
@@ -136,6 +141,134 @@ export async function deleteReply(replyId) {
   const { error } = await supabase.from('feed_comments').delete().eq('id', replyId);
   if (error) throw error;
 }
+
+/** Reposts, newest first (who reposted + the post). */
+export async function fetchReposts({ before = null, userIds = null, limit = FEED_PAGE } = {}) {
+  if (userIds && !userIds.length) return [];
+  let q = supabase.from('feed_shares').select(REPOST_FIELDS).order('created_at', { ascending: false }).limit(limit);
+  if (before) q = q.lt('created_at', before);
+  if (userIds) q = q.in('user_id', userIds);
+  const { data, error } = await q;
+  if (error) throw error;
+  return (data || []).filter((r) => r.post);
+}
+
+/*
+ * A page of the timeline: posts and reposts mixed by time, X style. Each item
+ * is { key, at, post, by } — `by` is who reposted it. A post shows once (its
+ * newest appearance). `before` = the `at` of the last item shown.
+ */
+export async function fetchTimeline({ before = null, authorIds = null } = {}) {
+  const [posts, reposts] = await Promise.all([
+    fetchPosts({ before, authorIds }),
+    fetchReposts({ before, userIds: authorIds }).catch(() => []),
+  ]);
+  const items = [
+    ...posts.map((p) => ({ key: p.id, at: p.created_at, post: p, by: null })),
+    ...reposts.map((r) => ({ key: `r${r.id}`, at: r.created_at, post: r.post, by: r.reposter || { id: r.user_id } })),
+  ].sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const seen = new Set();
+  const page = [];
+  for (const it of items) {
+    if (seen.has(it.post.id)) continue;
+    seen.add(it.post.id);
+    page.push(it);
+    if (page.length >= FEED_PAGE) break;
+  }
+  return { items: page, ended: posts.length < FEED_PAGE && reposts.length < FEED_PAGE };
+}
+
+/** Posts newer than `since` by other people — for the "new posts" pill. */
+export async function fetchNewSince(since, { authorIds = null, notBy = null } = {}) {
+  if (!since || (authorIds && !authorIds.length)) return [];
+  let q = supabase.from('feed_posts').select(`id, user_id, created_at, ${AUTHOR}`).gt('created_at', since).order('created_at', { ascending: false }).limit(10);
+  if (authorIds) q = q.in('user_id', authorIds);
+  if (notBy) q = q.neq('user_id', notBy);
+  const { data } = await q;
+  return data || [];
+}
+
+/** Someone's Crazy Corner profile: name, bio, when they joined, follow counts. */
+export async function fetchProfile(userId) {
+  const head = (q) => q.then((r) => r.count || 0, () => 0);
+  const soft = (q) => q.then((r) => r, () => ({}));
+  const [u, bio, joined, followers, following, posts] = await Promise.all([
+    supabase.from('users').select('id, name, image, isWriter, isArtist').eq('id', userId).maybeSingle(),
+    soft(supabase.from('writer_profiles').select('bio').eq('user_id', userId).maybeSingle()),
+    soft(supabase.from('users').select('created_at').eq('id', userId).maybeSingle()),
+    head(supabase.from('feed_follows').select('follower_id', { count: 'exact', head: true }).eq('following_id', userId)),
+    head(supabase.from('feed_follows').select('following_id', { count: 'exact', head: true }).eq('follower_id', userId)),
+    head(supabase.from('feed_posts').select('id', { count: 'exact', head: true }).eq('user_id', userId)),
+  ]);
+  if (u.error) throw u.error;
+  if (!u.data) return null;
+  return {
+    ...u.data,
+    bio: bio?.data?.bio || '',
+    joined: joined?.data?.created_at || null,
+    followers,
+    followingCount: following,
+    postsCount: posts,
+  };
+}
+
+/** Their replies, each with the post it answers. */
+export async function fetchUserReplies(userId, limit = 40) {
+  const { data, error } = await supabase
+    .from('feed_comments')
+    .select(`${REPLY_FIELDS}, post:feed_posts(${POST_FIELDS})`)
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data || []).filter((r) => r.post);
+}
+
+/** Their posts with pictures. */
+export async function fetchUserMedia(userId, limit = 60) {
+  const { data, error } = await supabase
+    .from('feed_posts')
+    .select(POST_FIELDS)
+    .eq('user_id', userId)
+    .or('image_urls.not.is.null,image_url.not.is.null,gif_url.not.is.null')
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  return (data || []).filter((p) => postImages(p).length);
+}
+
+/** Posts they liked, newest like first. */
+export async function fetchUserLikes(userId, limit = 40) {
+  const sel = () => supabase.from('feed_post_likes').select(`post_id, post:feed_posts(${POST_FIELDS})`).eq('user_id', userId).limit(limit);
+  let { data, error } = await sel().order('created_at', { ascending: false });
+  if (error) ({ data, error } = await sel());
+  if (error) throw error;
+  return (data || []).map((r) => r.post).filter(Boolean);
+}
+
+/** Which of these replies I liked. */
+export async function fetchMyReplyMarks(userId, replyIds) {
+  if (!userId || !replyIds.length) return {};
+  const { data } = await supabase.from('feed_comment_likes').select('comment_id').eq('user_id', userId).in('comment_id', replyIds);
+  return Object.fromEntries((data || []).map((r) => [r.comment_id, true]));
+}
+
+export async function setReplyLiked(userId, replyId, on) {
+  const { error } = on
+    ? await supabase.from('feed_comment_likes').insert({ comment_id: replyId, user_id: userId })
+    : await supabase.from('feed_comment_likes').delete().eq('comment_id', replyId).eq('user_id', userId);
+  const e = ignoreDuplicate(error);
+  if (e) throw e;
+}
+
+/** Find a person by their username (for @mentions). */
+export async function findUserByName(name) {
+  const { data } = await supabase.from('users').select('id, name, image, isWriter, isArtist').ilike('name', String(name).replace(/[\\%_]/g, '\\$&')).limit(1);
+  return data?.[0] || null;
+}
+
+/** Link to a post on the web app (opens the post's page). */
+export const postUrl = (postId) => `${APP_URL}/feed/post/${postId}`;
 
 /** Pictures of a post, old (image_url) and new (image_urls) style. */
 export const postImages = (p) => {

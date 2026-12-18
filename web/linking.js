@@ -27,6 +27,8 @@ export const linking = {
       Leaderboard: 'leaderboard',
       Rewards: 'rewards',
       Feed: 'feed',
+      FeedPost: 'feed/post/:postId',
+      FeedProfile: 'feed/user/:userId',
       Bazaar: 'bazaar',
       BazaarBook: 'bazaar/:id',
       Wallet: 'wallet',

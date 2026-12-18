@@ -93,7 +93,7 @@ const FILTERS = [
 export const targetOf = (msg) => {
   if (!msg || msg.kind === 'announcement') return null;
   const d = msg.data || {};
-  if (d.postId) return ['Feed', { postId: d.postId }, 'Open post'];
+  if (d.postId) return ['FeedPost', { postId: d.postId }, 'Open post'];
   if (d.bookId) return ['BazaarBook', { bookId: d.bookId }, 'Open book'];
   if (d.type === 'dm' && d.userId) return ['Chat', { userId: d.userId }, 'Open chat'];
   if (d.type === 'community') return ['Chat', { chatId: 'group' }, 'Open Community'];
