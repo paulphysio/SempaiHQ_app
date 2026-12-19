@@ -9,6 +9,25 @@ const solanaRpcUrl = Deno.env.get("SOLANA_RPC_URL") || "https://api.devnet.solan
 const treasuryWallet = Deno.env.get("TREASURY_WALLET") || "71fLWcS1rvkfyYZvBjHUwHZQbcenk5Bdj2ebXBsgfZzD";
 const supabaseAdmin = createClient(supabaseUrl, supabaseAdminKey);
 
+const SOL_MINT = "So11111111111111111111111111111111111111112";
+const USDC_MINT = Deno.env.get("USDC_MINT_ADDRESS") || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+const SKR_MINT = Deno.env.get("SKR_MINT_ADDRESS") || "SKRbvo6Gf7GondiT3BbTfuRDPqLWei4j2Qy2NPGZhW3";
+// The app quotes 2% over the live price; this floor leaves room for the
+// price moving between the app's quote and this check.
+const MIN_PAID_FRACTION = 0.9;
+
+/** Live USD price per whole token (Jupiter). null if unavailable. */
+async function usdPrice(mint: string): Promise<number | null> {
+  try {
+    const res = await fetch(`https://lite-api.jup.ag/price/v3?ids=${mint}`, { signal: AbortSignal.timeout(4000) });
+    const json = await res.json();
+    const p = Number(json?.[mint]?.usdPrice);
+    return Number.isFinite(p) && p > 0 ? p : null;
+  } catch {
+    return null;
+  }
+}
+
 function throwOnError({ data, error }: any) {
   if (error) {
     console.error("[supabase] Error:", error?.message);
@@ -145,9 +164,22 @@ serve(withCors(async (req) => {
     });
 
     // Verify payment on-chain
-    const mint = currency === 'USDC' ? Deno.env.get("USDC_MINT_ADDRESS") :
-                currency === 'SKR' ? Deno.env.get("SKR_MINT_ADDRESS") : null;
-    const minRaw = BigInt(Math.round(tier.price * (mint ? 1_000_000 : 1_000_000_000)));
+    // Badge prices are in dollars. USDC is 1:1; SOL and SKR are converted at
+    // the live price (SKR used to be charged 1 SKR per dollar, SOL 1 SOL per dollar).
+    if (!['USDC', 'SOL', 'SKR'].includes(currency)) throw new Error("Pay with USDC, SOL or SKR");
+    const mint = currency === 'USDC' ? USDC_MINT : currency === 'SKR' ? SKR_MINT : null;
+    const decimals = currency === 'SOL' ? 9 : 6;
+    let minRaw = 1n;
+    if (currency === 'USDC') {
+      minRaw = BigInt(Math.round(tier.price * 1e6));
+    } else {
+      const live = await usdPrice(currency === 'SOL' ? SOL_MINT : SKR_MINT);
+      if (live) {
+        minRaw = BigInt(Math.floor((tier.price / live) * 10 ** decimals * MIN_PAID_FRACTION));
+      } else {
+        console.warn("[benefactor-payment] No live price for", currency, "- amount floor skipped");
+      }
+    }
 
     await verifyPayment({
       signature,

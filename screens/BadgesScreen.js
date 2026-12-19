@@ -31,10 +31,12 @@ const CURRENCIES = [
   { key: 'SKR', icon: 'gem', decimals: 2 },
 ];
 
+const PRICE_BUFFER = 1.02;
+
 const FILTERS = [
   { key: 'all', label: 'All' },
   { key: 'ongoing', label: 'Ongoing' },
-  { key: 'complete', label: 'Complete' },
+  { key: 'complete', label: 'Completed' },
 ];
 
 const getBadgeImage = (badge) => {
@@ -112,6 +114,7 @@ const BadgesScreen = () => {
   const [usdcBalance, setUsdcBalance] = useState(0);
   const [skrBalance, setSkrBalance] = useState(0);
   const [solPrice, setSolPrice] = useState(0);
+  const [skrPrice, setSkrPrice] = useState(0); // USD per SKR, live from Jupiter
 
   const detailRequest = useRef(0);
   const autoOpened = useRef(false);
@@ -152,9 +155,12 @@ const BadgesScreen = () => {
             novelCount: own.length,
             totalViewers: own.reduce((sum, n) => sum + (n.viewers_count || 0), 0),
             hasOngoing: own.some((n) => n.status === 'ongoing'),
-            hasComplete: own.some((n) => n.status === 'complete'),
+            // Novels are saved as 'completed'; older rows may say 'complete'.
+            hasComplete: own.some((n) => n.status === 'completed' || n.status === 'complete'),
           };
         })
+        // Most-read writers first, in every tab.
+        .sort((a, b) => b.totalViewers - a.totalViewers || (a.name || '').localeCompare(b.name || ''))
       );
     } catch (error) {
       console.error('[BadgesScreen] Error fetching writers:', error);
@@ -221,13 +227,17 @@ const BadgesScreen = () => {
 
   const fetchSolPrice = useCallback(async () => {
     try {
-      const response = await fetch(`https://lite-api.jup.ag/price/v3?ids=${SOL_MINT}`);
+      const skrMint = SKR_MINT_ADDRESS.toString();
+      const response = await fetch(`https://lite-api.jup.ag/price/v3?ids=${SOL_MINT},${skrMint}`);
       const data = await response.json();
-      const price = data?.data?.[SOL_MINT]?.price ?? data?.[SOL_MINT]?.usdPrice;
-      setSolPrice(price || 150);
+      const sol = Number(data?.[SOL_MINT]?.usdPrice);
+      const skr = Number(data?.[skrMint]?.usdPrice);
+      setSolPrice(sol > 0 ? sol : 0);
+      setSkrPrice(skr > 0 ? skr : 0);
     } catch (error) {
-      console.error('[BadgesScreen] Error fetching SOL price:', error);
-      setSolPrice(150);
+      console.error('[BadgesScreen] Error fetching prices:', error);
+      setSolPrice(0);
+      setSkrPrice(0);
     }
   }, []);
 
@@ -357,7 +367,13 @@ const BadgesScreen = () => {
   // ---------------------------------------------------------------------
 
   const price = Number(selectedBadge?.price) || 0;
-  const quotes = { USDC: price, SKR: price, SOL: solPrice ? price / solPrice : 0 };
+  // Token amounts for the badge's dollar price at live rates, 2% over so a
+  // small price move between here and the server check never fails a payment.
+  const quotes = {
+    USDC: price,
+    SKR: skrPrice ? Math.ceil((price / skrPrice) * PRICE_BUFFER * 100) / 100 : 0,
+    SOL: solPrice ? Math.ceil((price / solPrice) * PRICE_BUFFER * 1e4) / 1e4 : 0,
+  };
   const balances = { USDC: usdcBalance, SOL: solBalance, SKR: skrBalance };
   const currencyMeta = CURRENCIES.find((c) => c.key === selectedCurrency);
   const canPay = isWalletConnected && !isProcessing && !!selectedBadge && !activeSub;
@@ -389,6 +405,9 @@ const BadgesScreen = () => {
 
       // 2. Work out the amount
       const badgePrice = Number(selectedBadge.price) || 0;
+      if (selectedCurrency !== 'USDC' && !quotes[selectedCurrency]) {
+        throw new Error(`Couldn't get the ${selectedCurrency} price right now. Try again, or pay with USDC.`);
+      }
       let paymentMint = null;
       let paymentAmount = 0;
       let decimals = 9;
@@ -400,9 +419,9 @@ const BadgesScreen = () => {
       } else if (selectedCurrency === 'SKR') {
         paymentMint = new PublicKey(SKR_MINT_ADDRESS);
         decimals = SKR_DECIMALS;
-        paymentAmount = Math.round(badgePrice * 10 ** decimals);
+        paymentAmount = Math.round(quotes.SKR * 10 ** decimals);
       } else if (selectedCurrency === 'SOL') {
-        paymentAmount = Math.round((badgePrice / (solPrice || 150)) * 1e9);
+        paymentAmount = Math.round(quotes.SOL * 1e9);
       } else {
         throw new Error('Invalid currency');
       }
@@ -780,7 +799,9 @@ const BadgesScreen = () => {
   // ---------------------------------------------------------------------
 
   const renderCheckoutSheet = () => {
-    const payLabel = `${quotes[selectedCurrency].toFixed(currencyMeta.decimals)} ${selectedCurrency}`;
+    const payLabel = quotes[selectedCurrency]
+      ? `${quotes[selectedCurrency].toFixed(currencyMeta.decimals)} ${selectedCurrency}`
+      : `${selectedCurrency} price unavailable`;
     return (
       <>
         <View style={styles.sheetTopBar}>
@@ -831,7 +852,7 @@ const BadgesScreen = () => {
                   </Text>
                 </View>
                 <View>
-                  <Text style={styles.currencyAmount}>{quotes[c.key].toFixed(c.decimals)}</Text>
+                  <Text style={styles.currencyAmount}>{quotes[c.key] ? quotes[c.key].toFixed(c.decimals) : '—'}</Text>
                   {low && (
                     <View style={styles.lowTag}>
                       <Text style={styles.lowTagText}>Low balance</Text>
