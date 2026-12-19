@@ -62,7 +62,7 @@ const IMMERSIVE_ROUTES = new Set(['KaitoAdventure', 'Kaiji', 'Chapter', 'MangaCh
 // Chapter readers: one screen per chapter (see getId on the stack below).
 const CHAPTER_ROUTES = new Set(['Chapter', 'MangaChapter']);
 // Book readers bring their own slim bar; the app header would eat reading space.
-const NO_NAVBAR_ROUTES = new Set(['Kaiji', 'Chapter', 'MangaChapter', 'Reader', 'BazaarReader', 'Feed', 'FeedPost', 'FeedProfile', 'Chat', 'Browser']);
+const NO_NAVBAR_ROUTES = new Set(['Kaiji', 'Chapter', 'MangaChapter', 'Reader', 'BazaarReader', 'Feed', 'FeedPost', 'FeedProfile', 'FeedList', 'FeedSearch', 'Chat', 'Browser']);
 
 // Keep the native splash up until fonts + auth are ready, instead of flashing
 // a blank screen while the app boots.
@@ -97,6 +97,8 @@ const LAZY_SCREENS = [
   ['FeedScreen', () => require('./screens/FeedScreen').default],
   ['FeedPost', () => require('./screens/FeedPostScreen').default],
   ['FeedProfile', () => require('./screens/FeedProfileScreen').default],
+  ['FeedList', () => require('./screens/FeedListScreen').default],
+  ['FeedSearch', () => require('./screens/FeedSearchScreen').default],
   ['Ramp', () => require('./screens/RampScreen').default],
   ['NotificationSettings', () => require('./screens/NotificationSettingsScreen').default],
   ['Browser', () => require('./screens/BrowserScreen').default],

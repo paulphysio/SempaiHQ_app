@@ -29,6 +29,8 @@ export const linking = {
       Feed: 'feed',
       FeedPost: 'feed/post/:postId',
       FeedProfile: 'feed/user/:userId',
+      FeedList: 'feed/list/:kind/:postId?',
+      FeedSearch: 'feed/search',
       Bazaar: 'bazaar',
       BazaarBook: 'bazaar/:id',
       Wallet: 'wallet',

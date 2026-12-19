@@ -6,13 +6,15 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  POST_MAX, fetchPost, fetchReplies, addReply, deleteReply, findUserByName, postImages, displayName,
+  POST_MAX, fetchPost, fetchReplies, addReply, deleteReply, findUserByName, postImages, displayName, countQuotes, compactCount,
+  reportContent, REPORT_REASONS,
 } from '../services/feed';
 import {
-  useFeed, startFeed, cachedPost, rememberPosts, loadMarks, loadReplyMarks, bumpReplies, requireSignIn,
+  useFeed, useLivePost, usePostState, startFeed, cachedPost, rememberPosts, loadMarks, loadReplyMarks, bumpReplies, requireSignIn,
+  toggleMute, toggleBlock,
 } from '../services/feedStore';
 import {
-  useFeedColors, Avatar, CreatorMark, RichText, MediaGrid, ActionBar, ReplyRow, FollowPill, DANGER_RED,
+  useFeedColors, Avatar, CreatorMark, RichText, MediaGrid, ActionBar, ReplyRow, FollowPill, QuoteCard, DANGER_RED,
 } from '../components/feed/FeedKit';
 import { Composer, Viewer, Sheet, SheetItem, usePostMenu } from '../components/feed/FeedUI';
 import { toast } from '../components/Toast';
@@ -32,7 +34,8 @@ export default function FeedPostScreen() {
 
   const me = useFeed((s) => s.me);
   const removedHere = useFeed((s) => !!s.removed[postId]);
-  const [post, setPost] = useState(() => cachedPost(postId));
+  const [basePost, setPost] = useState(() => cachedPost(postId));
+  const post = useLivePost(basePost); // the newest copy (e.g. right after an edit)
   const [missing, setMissing] = useState(false);
   const [replies, setReplies] = useState(null);
   const [text, setText] = useState('');
@@ -41,6 +44,8 @@ export default function FeedPostScreen() {
   const [replyTo, setReplyTo] = useState(null); // { post, reply } for answering a reply
   const [viewer, setViewer] = useState(null);
   const [replyMenu, setReplyMenu] = useState(null);
+  const [quote, setQuote] = useState(null);
+  const [quotes, setQuotes] = useState(0);
   const inputRef = useRef(null);
 
   useEffect(() => { startFeed(); }, []);
@@ -65,6 +70,7 @@ export default function FeedPostScreen() {
         setPost(p);
       })
       .catch(() => alive && !post && setMissing(true));
+    countQuotes(postId).then((n) => alive && setQuotes(n)).catch(() => {});
     fetchReplies(postId)
       .then((r) => { if (alive) { setReplies(r); loadReplyMarks(r); } })
       .catch(() => alive && setReplies([]));
@@ -83,18 +89,22 @@ export default function FeedPostScreen() {
   }, [removedHere]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── replies arranged as conversations: each answer hangs under the reply it answers
+  const muted = useFeed((s) => s.muted);
+  const blocked = useFeed((s) => s.blocked);
   const rows = useMemo(() => {
     if (!replies) return [];
-    const byId = Object.fromEntries(replies.map((r) => [r.id, r]));
+    // Replies from people I muted or blocked are left out, as on X.
+    const replies2 = replies.filter((r) => !muted[r.user_id] && !blocked[r.user_id]);
+    const byId = Object.fromEntries(replies2.map((r) => [r.id, r]));
     const rootOf = (r) => {
       let cur = r;
       for (let i = 0; i < 20 && cur.parent_comment_id && byId[cur.parent_comment_id]; i++) cur = byId[cur.parent_comment_id];
       return cur;
     };
     const kids = {};
-    for (const r of replies) if (r.parent_comment_id) kids[r.parent_comment_id] = (kids[r.parent_comment_id] || 0) + 1;
+    for (const r of replies2) if (r.parent_comment_id) kids[r.parent_comment_id] = (kids[r.parent_comment_id] || 0) + 1;
     const groups = new Map();
-    for (const r of replies) {
+    for (const r of replies2) {
       const root = rootOf(r);
       if (!groups.has(root.id)) groups.set(root.id, []);
       groups.get(root.id).push(r);
@@ -114,7 +124,7 @@ export default function FeedPostScreen() {
       });
     }
     return out;
-  }, [replies]);
+  }, [replies, muted, blocked]);
 
   // ── reply from the bottom bar ───────────────────────────────────────────
   const send = async () => {
@@ -129,8 +139,8 @@ export default function FeedPostScreen() {
       setText('');
       inputRef.current?.blur();
       toast.success('Your reply was sent');
-    } catch {
-      toast.error("Couldn't send your reply.");
+    } catch (e) {
+      toast.error(e?.message && !/fetch|network/i.test(e.message) ? e.message : "Couldn't send your reply.");
     }
     setSending(false);
   };
@@ -148,7 +158,7 @@ export default function FeedPostScreen() {
   };
 
   // Deleting this post sets `removedHere`, which takes us back (see above).
-  const [menuEl, openMenu] = usePostMenu(c);
+  const [menuEl, openMenu] = usePostMenu(c, { onQuote: (p) => requireSignIn('quote posts') && setQuote(p) });
 
   const when = post ? new Date(post.created_at) : null;
   const stamp = when
@@ -191,10 +201,39 @@ export default function FeedPostScreen() {
                 </View>
                 {post.content ? <RichText text={post.content} c={c} onMention={openMention} style={[s.bigText, { color: c.text }]} /> : null}
                 <MediaGrid urls={postImages(post)} c={c} tall onOpen={(i) => setViewer({ urls: postImages(post), index: i })} />
-                <Text style={[s.stamp, { color: c.muted }]}>{stamp}</Text>
+                {post.quoted_post_id ? (
+                  <QuoteCard quoted={post.quoted} missing={!post.quoted} c={c} onPress={post.quoted ? () => navigation.push('FeedPost', { postId: post.quoted.id }) : undefined} />
+                ) : null}
+                {post.edited_at ? (
+                  <View style={s.editedRow}>
+                    <Ionicons name="pencil" size={13} color={c.muted} />
+                    <Text style={{ color: c.muted, fontSize: 14 }}>
+                      Last edited {new Date(post.edited_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}
+                    </Text>
+                  </View>
+                ) : null}
+                <Text style={[s.stamp, { color: c.muted }]}>
+                  {stamp}
+                  {post.views_count ? (
+                    <Text> · <Text style={{ color: c.text, fontWeight: '700' }}>{compactCount(post.views_count)}</Text> {post.views_count === 1 ? 'View' : 'Views'}</Text>
+                  ) : null}
+                </Text>
+                <Engagements post={post} quotes={quotes} c={c} onOpen={(kind) => navigation.push('FeedList', { kind, postId: post.id })} />
                 <View style={[s.focalActions, { borderColor: c.border }]}>
-                  <ActionBar post={post} c={c} spread onReply={() => inputRef.current?.focus()} onShare={() => openMenu(post, 'share')} />
+                  <ActionBar post={post} c={c} spread onReply={() => inputRef.current?.focus()} onShare={() => openMenu(post, 'share')} onRepost={(p) => openMenu(p, 'repost')} />
                 </View>
+                {post.reply_policy && post.reply_policy !== 'everyone' ? (
+                  <View style={[s.policy, { borderBottomColor: c.border }]}>
+                    <View style={[s.policyIcon, { backgroundColor: c.accent }]}>
+                      <Ionicons name={post.reply_policy === 'following' ? 'people' : 'at'} size={14} color="#fff" />
+                    </View>
+                    <Text style={{ color: c.text, fontSize: 15, flex: 1 }}>
+                      {post.reply_policy === 'following'
+                        ? `Accounts @${displayName(post.author)} follows or mentioned can reply`
+                        : `Only accounts @${displayName(post.author)} mentioned can reply`}
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
               {replies == null ? (
@@ -214,7 +253,7 @@ export default function FeedPostScreen() {
                     onAuthor={() => openProfile(row.reply.author)}
                     onMention={openMention}
                     onReply={() => requireSignIn('reply') && setReplyTo({ post, reply: row.reply })}
-                    onMore={row.reply.user_id === me?.id ? () => setReplyMenu(row.reply) : undefined}
+                    onMore={() => setReplyMenu({ reply: row.reply, step: 'menu' })}
                   />
                 ))
               )}
@@ -270,6 +309,7 @@ export default function FeedPostScreen() {
           }}
         />
       ) : null}
+      {quote ? <Composer me={me} c={c} quote={quote} onClose={() => setQuote(null)} onPosted={() => { setQuote(null); setQuotes((n) => n + 1); }} /> : null}
       {viewer && post ? (
         <Viewer
           {...viewer}
@@ -282,11 +322,46 @@ export default function FeedPostScreen() {
       ) : null}
       {replyMenu ? (
         <Sheet c={c} onClose={() => setReplyMenu(null)}>
-          <SheetItem c={c} danger icon={<Ionicons name="trash-outline" size={21} color={DANGER_RED} />} label="Delete" onPress={() => removeReply(replyMenu)} />
+          {replyMenu.step === 'report' ? (
+            <>
+              <Text style={{ color: c.text, fontSize: 20, fontWeight: '800', paddingHorizontal: 16, paddingBottom: 8 }}>What's wrong with this reply?</Text>
+              {REPORT_REASONS.map((r) => (
+                <SheetItem key={r} c={c} icon={<Ionicons name="flag-outline" size={21} color={c.text} />} label={r} onPress={async () => {
+                  const target = replyMenu.reply;
+                  setReplyMenu(null);
+                  try { await reportContent(me.id, { reply: target, reason: r }); toast.success('Thanks — the team will look at this reply.'); } catch { toast.error("Couldn't send the report."); }
+                }} />
+              ))}
+            </>
+          ) : replyMenu.reply.user_id === me?.id ? (
+            <SheetItem c={c} danger icon={<Ionicons name="trash-outline" size={21} color={DANGER_RED} />} label="Delete" onPress={() => removeReply(replyMenu.reply)} />
+          ) : (
+            <>
+              <SheetItem c={c} icon={<Ionicons name="volume-mute-outline" size={21} color={c.text} />} label={`Mute @${displayName(replyMenu.reply.author)}`} onPress={() => { const a = replyMenu.reply.author || { id: replyMenu.reply.user_id }; setReplyMenu(null); toggleMute(a); }} />
+              <SheetItem c={c} danger icon={<Ionicons name="ban-outline" size={21} color={DANGER_RED} />} label={`Block @${displayName(replyMenu.reply.author)}`} onPress={() => { const a = replyMenu.reply.author || { id: replyMenu.reply.user_id }; setReplyMenu(null); toggleBlock(a); }} />
+              <SheetItem c={c} icon={<Ionicons name="flag-outline" size={21} color={c.text} />} label="Report reply" onPress={() => (requireSignIn('report replies') ? setReplyMenu({ ...replyMenu, step: 'report' }) : setReplyMenu(null))} />
+            </>
+          )}
         </Sheet>
       ) : null}
       {menuEl}
     </KeyboardAvoidingView>
+  );
+}
+
+/** "12 Reposts · 3 Quotes · 40 Likes" — each opens who did it (X's post engagements). */
+function Engagements({ post, quotes, c, onOpen }) {
+  const st = usePostState(post);
+  const items = [['reposts', st.reposts, 'Repost'], ['quotes', quotes, 'Quote'], ['likes', st.likes, 'Like']].filter(([, n]) => n > 0);
+  if (!items.length) return null;
+  return (
+    <View style={[s.engage, { borderTopColor: c.border }]}>
+      {items.map(([kind, n, word]) => (
+        <Pressable key={kind} onPress={() => onOpen(kind)} hitSlop={6} accessibilityRole="button">
+          <Text style={{ color: c.muted, fontSize: 15 }}><Text style={{ color: c.text, fontWeight: '700' }}>{compactCount(n)}</Text> {n === 1 ? word : `${word}s`}</Text>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 
@@ -304,6 +379,10 @@ const s = StyleSheet.create({
   moreBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', marginRight: -6 },
   bigText: { fontSize: 17, lineHeight: 24, marginTop: 12 },
   stamp: { fontSize: 15, marginTop: 16, marginBottom: 14 },
+  editedRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 12 },
+  engage: { flexDirection: 'row', gap: 20, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 12 },
+  policy: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth },
+  policyIcon: { width: 28, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   focalActions: { borderTopWidth: StyleSheet.hairlineWidth, borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 2 },
   noReplies: { textAlign: 'center', marginTop: 32, fontSize: 15, paddingHorizontal: 32 },
   replyBar: { paddingHorizontal: 16, paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },

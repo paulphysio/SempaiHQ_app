@@ -6,12 +6,15 @@ import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  fetchProfile, fetchTimeline, fetchUserReplies, fetchUserMedia, fetchUserLikes, findUserByName,
+  fetchProfile, fetchTimeline, fetchUserReplies, fetchUserMedia, fetchUserLikes, findUserByName, fetchPinned, APP_URL,
   postImages, displayName, compactCount,
 } from '../services/feed';
-import { useFeed, startFeed, rememberPosts, loadMarks, loadReplyMarks, requireSignIn } from '../services/feedStore';
+import {
+  useFeed, startFeed, rememberPosts, loadMarks, loadReplyMarks, requireSignIn, toggleMute, toggleBlock,
+} from '../services/feedStore';
+import * as Clipboard from 'expo-clipboard';
 import { useFeedColors, Avatar, CreatorMark, RichText, PostRow, ReplyRow, FollowPill, Tabs } from '../components/feed/FeedKit';
-import { Composer, Viewer, usePostMenu } from '../components/feed/FeedUI';
+import { Composer, Viewer, Sheet, SheetItem, usePostMenu } from '../components/feed/FeedUI';
 import { toast } from '../components/Toast';
 
 /*
@@ -41,8 +44,14 @@ export default function FeedProfileScreen() {
   const [missing, setMissing] = useState(false);
   const followedAtLoad = useRef(null);
   const [tab, setTab] = useState('posts');
+  const [pinned, setPinned] = useState(null);
+  const [profileMenu, setProfileMenu] = useState(false);
+  const myPin = useFeed((s) => s.myPin);
+  const isMuted = useFeed((s) => !!s.muted[userId]);
+  const isBlocked = useFeed((s) => !!s.blocked[userId]);
   const [data, setData] = useState({}); // tab → { list, ended, loading, failed }
   const [replyTo, setReplyTo] = useState(null);
+  const [quote, setQuote] = useState(null);
   const [viewer, setViewer] = useState(null);
   const listRef = useRef(null);
 
@@ -73,6 +82,18 @@ export default function FeedProfileScreen() {
       .catch(() => alive && setMissing(true));
     return () => { alive = false; };
   }, [userId]);
+
+  // Their pinned post (mine refreshes when I pin / unpin).
+  useEffect(() => {
+    if (!userId) return undefined;
+    let alive = true;
+    fetchPinned(userId).then((p) => {
+      if (!alive) return;
+      if (p) { rememberPosts([p]); loadMarks([p.id]); }
+      setPinned(p);
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [userId, me?.id === userId ? myPin : null]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const meLoaded = useFeed((s) => s.meLoaded);
   useEffect(() => {
@@ -128,6 +149,7 @@ export default function FeedProfileScreen() {
 
   const [menuEl, openMenu] = usePostMenu(c, {
     onDeleted: () => setProfile((p) => (p ? { ...p, postsCount: Math.max(0, p.postsCount - 1) } : p)),
+    onQuote: (post) => requireSignIn('quote posts') && setQuote(post),
   });
 
   // ── rows for the list (row 0 is the sticky tab bar) ─────────────────────
@@ -136,6 +158,7 @@ export default function FeedProfileScreen() {
     const d = data[tab];
     if (!d?.list) return out;
     if (tab === 'posts') {
+      if (pinned && !removed[pinned.id]) out.push({ key: `pin${pinned.id}`, kind: 'post', post: pinned, pinned: true });
       d.list.filter((it) => !removed[it.post.id]).forEach((it) => out.push({ key: it.key, kind: 'post', post: it.post, by: it.by }));
     } else if (tab === 'likes') {
       d.list.filter((p) => !removed[p.id]).forEach((p) => out.push({ key: p.id, kind: 'post', post: p }));
@@ -149,7 +172,7 @@ export default function FeedProfileScreen() {
       for (let i = 0; i < list.length; i += 3) out.push({ key: `m${i}`, kind: 'media', posts: list.slice(i, i + 3) });
     }
     return out;
-  }, [data, tab, removed]);
+  }, [data, tab, removed, pinned]);
 
   const name = profile ? displayName(profile) : '';
   const isMe = !!me?.id && me.id === userId;
@@ -175,6 +198,7 @@ export default function FeedProfileScreen() {
               </Pressable>
             ) : profile ? (
               <>
+                <CircleButton c={c} icon="ellipsis-horizontal" label="More" onPress={() => setProfileMenu(true)} />
                 <CircleButton c={c} icon="person-circle-outline" label="Full profile" onPress={() => navigation.navigate('Profile', { userId })} />
                 <CircleButton c={c} icon="mail-outline" label="Message" onPress={() => requireSignIn('send messages') && navigation.navigate('Chat', { userId })} />
                 <FollowPill user={profile} c={c} />
@@ -196,6 +220,17 @@ export default function FeedProfileScreen() {
               <View style={s.meta}>
                 <Ionicons name="calendar-outline" size={16} color={c.muted} />
                 <Text style={{ color: c.muted, fontSize: 15 }}>Joined {MONTHS[new Date(profile.joined).getMonth()]} {new Date(profile.joined).getFullYear()}</Text>
+              </View>
+            ) : null}
+            {isBlocked || isMuted ? (
+              <View style={[s.notice, { backgroundColor: c.raised }]}>
+                <Ionicons name={isBlocked ? 'ban-outline' : 'volume-mute-outline'} size={18} color={c.muted} />
+                <Text style={{ color: c.text, fontSize: 14, flex: 1 }}>
+                  {isBlocked ? `You blocked @${name}. They can't reply to your posts or message you.` : `You muted @${name}. Their posts are hidden from your timeline.`}
+                </Text>
+                <Pressable onPress={() => (isBlocked ? toggleBlock(profile) : toggleMute(profile))} accessibilityRole="button">
+                  <Text style={{ color: c.accent, fontSize: 14, fontWeight: '700' }}>{isBlocked ? 'Unblock' : 'Unmute'}</Text>
+                </Pressable>
               </View>
             ) : null}
             <View style={s.counts}>
@@ -256,13 +291,14 @@ export default function FeedProfileScreen() {
         />
       );
     }
-    const { post, by, lineBelow } = item;
+    const { post, by, lineBelow, pinned: isPin } = item;
     return (
       <PostRow
         post={post}
         by={by}
         c={c}
         lineBelow={lineBelow}
+        pinned={isPin}
         onOpen={() => openPost(post)}
         onAuthor={() => openProfile(post.author || { id: post.user_id })}
         onReposter={by ? () => openProfile(by) : undefined}
@@ -270,6 +306,8 @@ export default function FeedProfileScreen() {
         onImage={(i) => setViewer({ urls: postImages(post), index: i, post })}
         onReply={() => requireSignIn('reply') && setReplyTo({ post })}
         onShare={() => openMenu(post, 'share')}
+        onRepost={(p) => openMenu(p, 'repost')}
+        onQuoted={openPost}
         onMention={openMention}
       />
     );
@@ -333,6 +371,7 @@ export default function FeedProfileScreen() {
           }}
         />
       ) : null}
+      {quote ? <Composer me={me} c={c} quote={quote} onClose={() => setQuote(null)} onPosted={() => setQuote(null)} /> : null}
       {viewer ? (
         <Viewer
           {...viewer}
@@ -343,6 +382,16 @@ export default function FeedProfileScreen() {
         />
       ) : null}
       {menuEl}
+      {profileMenu && profile ? (
+        <Sheet c={c} onClose={() => setProfileMenu(false)}>
+          <SheetItem c={c} icon={<Ionicons name="link-outline" size={21} color={c.text} />} label="Copy link to profile" onPress={async () => {
+            setProfileMenu(false);
+            try { await Clipboard.setStringAsync(`${APP_URL}/feed/user/${userId}`); toast.success('Copied to clipboard'); } catch { toast.error("Couldn't copy the link."); }
+          }} />
+          <SheetItem c={c} icon={<Ionicons name={isMuted ? 'volume-high-outline' : 'volume-mute-outline'} size={21} color={c.text} />} label={`${isMuted ? 'Unmute' : 'Mute'} @${name}`} onPress={() => { setProfileMenu(false); toggleMute(profile); }} />
+          <SheetItem c={c} danger={!isBlocked} icon={<Ionicons name="ban-outline" size={21} color={isBlocked ? c.text : '#F4212E'} />} label={`${isBlocked ? 'Unblock' : 'Block'} @${name}`} onPress={() => { setProfileMenu(false); toggleBlock(profile); }} />
+        </Sheet>
+      ) : null}
     </View>
   );
 }
@@ -370,6 +419,7 @@ const s = StyleSheet.create({
   role: { fontSize: 15, marginTop: 1 },
   bio: { fontSize: 15, lineHeight: 20, marginTop: 12 },
   meta: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 12 },
+  notice: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 12, padding: 12, marginTop: 12 },
   counts: { flexDirection: 'row', gap: 20, marginTop: 12 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 6 },
   backCircle: { width: 34, height: 34, borderRadius: 17, backgroundColor: 'rgba(15,20,25,0.75)', alignItems: 'center', justifyContent: 'center', marginTop: 6 },

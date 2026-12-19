@@ -3,8 +3,9 @@ import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { supabase } from './supabaseClient';
 import {
-  currentUserId, fetchMe, fetchFollowing, fetchMyMarks, fetchMyReplyMarks,
-  setLiked, setReposted, setFollowing, setReplyLiked, displayName,
+  currentUserId, fetchMe, fetchFollowing, fetchMyMarks, fetchMyReplyMarks, fetchMyBookmarks,
+  setLiked, setReposted, setFollowing, setReplyLiked, setBookmarked, displayName,
+  fetchMutes, fetchBlocked, setMuted, setBlocked, markSeen, fetchPinned, setPinned,
 } from './feed';
 import { toast } from '../components/Toast';
 
@@ -19,7 +20,11 @@ let state = {
   meLoaded: false,
   liked: {},       // postId → true
   reposted: {},    // postId → true
+  bookmarked: {},  // postId → true (private to me)
   following: {},   // userId → true
+  muted: {},       // userId → true (their posts hidden from my timelines)
+  blocked: {},     // userId → true (shared with chat; they can't reply to me)
+  myPin: null,     // id of the post pinned to my profile
   likedReply: {},  // replyId → true
   counts: {},      // postId → { likes_count, shares_count, comments_count }
   replyLikes: {},  // replyId → likes_count
@@ -46,16 +51,23 @@ export function useFeed(selector) {
 let started = null;
 async function loadSession() {
   const id = await currentUserId();
-  const [profile, follows] = await Promise.all([
+  const [profile, follows, mutes, blocks] = await Promise.all([
     id ? fetchMe(id).catch(() => null) : null,
     id ? fetchFollowing(id).catch(() => []) : [],
+    id ? fetchMutes(id).catch(() => []) : [],
+    id ? fetchBlocked(id).catch(() => []) : [],
   ]);
+  const pin = id ? await fetchPinned(id).catch(() => null) : null;
   set({
     me: profile || (id ? { id } : null),
     meLoaded: true,
     following: Object.fromEntries(follows.map((f) => [f, true])),
+    muted: Object.fromEntries(mutes.map((f) => [f, true])),
+    blocked: Object.fromEntries(blocks.map((f) => [f, true])),
+    myPin: pin?.id || null,
     liked: {},
     reposted: {},
+    bookmarked: {},
     likedReply: {},
   });
 }
@@ -90,20 +102,47 @@ export function rememberPosts(list) {
 
 export const cachedPost = (id) => state.posts[id] || null;
 
+/** The newest copy of a post (e.g. after it was edited). */
+export const useLivePost = (post) => useFeed((s) => (post?.id && s.posts[post.id]) || post);
+
+/** Hide posts by people I muted or blocked (timelines, not their own profile). */
+export const isHidden = (post, s = state) => !!(post && (s.muted[post.user_id] || s.blocked[post.user_id]));
+
+// Views: posts that came on screen are sent in small batches, once per session.
+const seenSent = new Set();
+let seenQueue = [];
+let seenTimer = null;
+export function sawPost(post) {
+  const me = state.me?.id;
+  if (!me || !post?.id || post.user_id === me || seenSent.has(post.id)) return;
+  seenSent.add(post.id);
+  seenQueue.push(post.id);
+  if (!seenTimer) {
+    seenTimer = setTimeout(() => {
+      const ids = seenQueue;
+      seenQueue = [];
+      seenTimer = null;
+      markSeen(ids).catch(() => ids.forEach((x) => seenSent.delete(x)));
+    }, 2500);
+  }
+}
+
 /** Which of these posts I liked / reposted. */
 export async function loadMarks(postIds) {
   const id = state.me?.id;
   const ids = [...new Set((postIds || []).filter(Boolean))];
   if (!id || !ids.length) return;
   try {
-    const m = await fetchMyMarks(id, ids);
+    const [m, b] = await Promise.all([fetchMyMarks(id, ids), fetchMyBookmarks(id, ids).catch(() => ({}))]);
     const liked = { ...state.liked };
     const reposted = { ...state.reposted };
+    const bookmarked = { ...state.bookmarked };
     for (const p of ids) {
       liked[p] = !!m.liked[p];
       reposted[p] = !!m.reposted[p];
+      bookmarked[p] = !!b[p];
     }
-    set({ liked, reposted });
+    set({ liked, reposted, bookmarked });
   } catch {}
 }
 
@@ -128,9 +167,10 @@ export function usePostState(post) {
   const id = post?.id;
   const liked = useFeed((s) => !!s.liked[id]);
   const reposted = useFeed((s) => !!s.reposted[id]);
+  const bookmarked = useFeed((s) => !!s.bookmarked[id]);
   const counts = useFeed((s) => s.counts[id]);
   const c = counts || (post ? countsOf(post) : countsOf({}));
-  return { liked, reposted, likes: c.likes_count, reposts: c.shares_count, replies: c.comments_count };
+  return { liked, reposted, bookmarked, likes: c.likes_count, reposts: c.shares_count, replies: c.comments_count };
 }
 
 export function useReplyState(reply) {
@@ -192,6 +232,67 @@ export async function toggleRepost(post) {
     toast.error("Couldn't repost. Check your connection.");
   }
   busy[`r${post.id}`] = false;
+}
+
+export async function toggleBookmark(post) {
+  if (!post?.id || !needMe('bookmark posts') || busy[`b${post.id}`]) return;
+  busy[`b${post.id}`] = true;
+  const on = !state.bookmarked[post.id];
+  tick();
+  set({ bookmarked: { ...state.bookmarked, [post.id]: on } });
+  try {
+    await setBookmarked(state.me.id, post.id, on);
+    toast.success(on ? 'Added to your Bookmarks' : 'Removed from your Bookmarks');
+  } catch {
+    set({ bookmarked: { ...state.bookmarked, [post.id]: !on } });
+    toast.error("Couldn't save the bookmark.");
+  }
+  busy[`b${post.id}`] = false;
+}
+
+/** Pin a post of mine to my profile (or unpin it). */
+export async function togglePin(post) {
+  if (!post?.id || !needMe('pin posts')) return;
+  const before = state.myPin;
+  const on = before !== post.id;
+  set({ myPin: on ? post.id : null });
+  try {
+    await setPinned(state.me.id, on ? post.id : null);
+    toast.success(on ? 'Your post was pinned to your profile' : 'Your post was unpinned from your profile');
+  } catch {
+    set({ myPin: before });
+    toast.error("Couldn't update the pin.");
+  }
+}
+
+export async function toggleMute(user) {
+  if (!user?.id || !needMe('mute people') || user.id === state.me.id) return;
+  const on = !state.muted[user.id];
+  set({ muted: { ...state.muted, [user.id]: on } });
+  try {
+    await setMuted(state.me.id, user.id, on);
+    toast.success(on ? `You muted @${displayName(user)}` : `You unmuted @${displayName(user)}`);
+  } catch {
+    set({ muted: { ...state.muted, [user.id]: !on } });
+    toast.error("Couldn't update. Try again.");
+  }
+}
+
+export async function toggleBlock(user) {
+  if (!user?.id || !needMe('block people') || user.id === state.me.id) return;
+  const on = !state.blocked[user.id];
+  set({ blocked: { ...state.blocked, [user.id]: on } });
+  try {
+    await setBlocked(state.me.id, user.id, on);
+    if (on && state.following[user.id]) {
+      set({ following: { ...state.following, [user.id]: false } });
+      setFollowing(state.me.id, user.id, false).catch(() => {});
+    }
+    toast.success(on ? `You blocked @${displayName(user)}` : `You unblocked @${displayName(user)}`);
+  } catch {
+    set({ blocked: { ...state.blocked, [user.id]: !on } });
+    toast.error("Couldn't update. Try again.");
+  }
 }
 
 export async function toggleFollow(user) {

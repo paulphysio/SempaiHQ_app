@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Image, Pressable, Animated, Easing, Linking, StyleSheet } from 'react-native';
 import { Ionicons, FontAwesome5 } from '@expo/vector-icons';
+import { useNavigation } from '@react-navigation/native';
 import { useTheme } from '../../context/ThemeContext';
 import { displayName, shortTime, compactCount, postImages } from '../../services/feed';
 import {
-  usePostState, useReplyState, useFeed, toggleLike, toggleRepost, toggleReplyLike, toggleFollow,
+  usePostState, useReplyState, useFeed, useLivePost, sawPost, toggleLike, toggleRepost, toggleReplyLike, toggleFollow, toggleBookmark,
 } from '../../services/feedStore';
 
 /*
@@ -95,6 +96,7 @@ const shortLink = (u) => {
   return t.length > 30 ? `${t.slice(0, 29)}…` : t;
 };
 export function RichText({ text, style, c, onMention, numberOfLines }) {
+  const navigation = useNavigation();
   if (!text) return null;
   const parts = String(text).split(TOKENS);
   return (
@@ -109,7 +111,13 @@ export function RichText({ text, style, c, onMention, numberOfLines }) {
             </Text>
           );
         }
-        if (p[0] === '#') return <Text key={i} style={{ color: c.accent }}>{p}</Text>;
+        if (p[0] === '#') {
+          return (
+            <Text key={i} style={{ color: c.accent }} onPress={() => navigation.push('FeedSearch', { q: p })} suppressHighlighting accessibilityRole="link">
+              {p}
+            </Text>
+          );
+        }
         const url = p.startsWith('www.') ? `https://${p}` : p;
         return (
           <Text key={i} style={{ color: c.accent }} onPress={() => Linking.openURL(url).catch(() => {})} suppressHighlighting accessibilityRole="link">
@@ -267,17 +275,28 @@ function Action({ icon, on, tone, soft, count, label, onPress, c, children, size
 }
 
 /** Reply · Repost · Like · Share for a post, wired to the shared state. */
-export function ActionBar({ post, c, onReply, onShare, spread, big }) {
+/*
+ * Reply · Repost · Like · Bookmark · Share for a post, wired to the shared
+ * state. onRepost (when given) opens X's Repost / Quote menu instead of
+ * reposting straight away.
+ */
+export function ActionBar({ post, c, onReply, onShare, onRepost, spread, big }) {
   const st = usePostState(post);
   const size = big ? 22 : 19;
   return (
     <View style={[k.actions, spread && k.actionsSpread]}>
       <Action icon="chatbubble-outline" tone={c.accent} soft={c.accentSoft} count={big ? null : st.replies} label={`Reply, ${st.replies} replies`} onPress={onReply} c={c} size={size} />
-      <Action icon="repeat" on={st.reposted} tone={c.repost} soft={c.repostSoft} count={big ? null : st.reposts} label={st.reposted ? 'Undo repost' : 'Repost'} onPress={() => toggleRepost(post)} c={c} size={size + 2} />
+      <Action icon="repeat" on={st.reposted} tone={c.repost} soft={c.repostSoft} count={big ? null : st.reposts} label={st.reposted ? 'Undo repost' : 'Repost'} onPress={onRepost ? () => onRepost(post) : () => toggleRepost(post)} c={c} size={size + 2} />
       <Action on={st.liked} tone={c.like} soft={c.likeSoft} count={big ? null : st.likes} label={st.liked ? 'Unlike' : 'Like'} onPress={() => toggleLike(post)} c={c}>
         <HeartLit on={st.liked} c={c} size={size} />
       </Action>
-      <Action icon="share-outline" tone={c.accent} soft={c.accentSoft} label="Share" onPress={onShare} c={c} size={size} />
+      {!big && !spread ? (
+        <Action icon="stats-chart-outline" tone={c.accent} soft={c.accentSoft} count={post.views_count || 0} label={`${post.views_count || 0} views`} c={c} size={size - 3} />
+      ) : null}
+      <View style={k.endPair}>
+        <Action icon={st.bookmarked ? 'bookmark' : 'bookmark-outline'} on={st.bookmarked} tone={c.accent} soft={c.accentSoft} label={st.bookmarked ? 'Remove bookmark' : 'Bookmark'} onPress={() => toggleBookmark(post)} c={c} size={size - 1} />
+        <Action icon="share-outline" tone={c.accent} soft={c.accentSoft} label="Share" onPress={onShare} c={c} size={size} />
+      </View>
     </View>
   );
 }
@@ -354,11 +373,47 @@ export function Tabs({ tabs, value, onChange, c, style }) {
  * A post in a list. `by` = who reposted it (shows "Name reposted" above).
  * lineAbove / lineBelow draw X's thread line through the avatar column.
  */
-export function PostRow({ post, by, c, onOpen, onAuthor, onMore, onImage, onReply, onShare, onMention, onReposter, lineAbove, lineBelow, replyingTo }) {
+/** The small boxed post inside a quote post (X's quote card). */
+export function QuoteCard({ quoted, c, onPress, missing }) {
+  if (missing || !quoted) {
+    return (
+      <View style={[k.quote, { borderColor: c.border, backgroundColor: c.raised }]}>
+        <Text style={{ color: c.muted, fontSize: 15, padding: 12 }}>This post is unavailable.</Text>
+      </View>
+    );
+  }
+  const imgs = postImages(quoted);
+  return (
+    <Pressable onPress={onPress} disabled={!onPress} style={({ pressed, hovered }) => [k.quote, { borderColor: c.border, backgroundColor: pressed || hovered ? c.raised : 'transparent' }]} accessibilityRole="button" accessibilityLabel={`Quoted post by ${displayName(quoted.author)}`}>
+      <View style={{ padding: 12, paddingBottom: quoted.content ? 12 : 8 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <Avatar user={quoted.author} size={20} />
+          <Byline user={quoted.author} time={quoted.created_at} c={c} />
+        </View>
+        {quoted.content ? <RichText text={quoted.content} c={c} numberOfLines={imgs.length ? 3 : 6} style={[k.text, { color: c.text, marginTop: 4 }]} /> : null}
+      </View>
+      {imgs.length ? (
+        <View style={{ height: 160, flexDirection: 'row', gap: 2 }}>
+          {imgs.slice(0, 2).map((u, i) => <Image key={u + i} source={{ uri: u }} style={{ flex: 1, height: '100%' }} resizeMode="cover" />)}
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+export function PostRow({ post: given, by, pinned, c, onOpen, onAuthor, onMore, onImage, onReply, onShare, onRepost, onQuoted, onMention, onReposter, lineAbove, lineBelow, replyingTo }) {
+  const post = useLivePost(given);
+  useEffect(() => { sawPost(post); }, [post?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const imgs = postImages(post);
   const me = useFeed((s) => s.me?.id);
   return (
     <Pressable onPress={onOpen} style={({ pressed, hovered }) => [k.row, { borderBottomColor: c.border, borderBottomWidth: lineBelow ? 0 : StyleSheet.hairlineWidth, backgroundColor: pressed || hovered ? c.raised : c.bg }]}>
+      {pinned ? (
+        <View style={k.context}>
+          <View style={k.contextIcon}><Ionicons name="pin" size={14} color={c.muted} /></View>
+          <Text style={[k.contextText, { color: c.muted }]}>Pinned</Text>
+        </View>
+      ) : null}
       {by ? (
         <Pressable onPress={onReposter} disabled={!onReposter} style={k.context} hitSlop={4}>
           <View style={k.contextIcon}><Ionicons name="repeat" size={15} color={c.muted} /></View>
@@ -392,8 +447,12 @@ export function PostRow({ post, by, c, onOpen, onAuthor, onMore, onImage, onRepl
             </Text>
           ) : null}
           {post.content ? <RichText text={post.content} c={c} onMention={onMention} style={[k.text, { color: c.text }]} /> : null}
+          {post.edited_at ? (
+            <View style={k.edited}><Ionicons name="pencil" size={12} color={c.muted} /><Text style={{ color: c.muted, fontSize: 13 }}>Edited</Text></View>
+          ) : null}
           <MediaGrid urls={imgs} c={c} onOpen={onImage} />
-          <ActionBar post={post} c={c} onReply={onReply} onShare={onShare} />
+          {post.quoted_post_id ? <QuoteCard quoted={post.quoted} missing={!post.quoted} c={c} onPress={post.quoted && onQuoted ? () => onQuoted(post.quoted) : undefined} /> : null}
+          <ActionBar post={post} c={c} onReply={onReply} onShare={onShare} onRepost={onRepost} />
         </View>
       </View>
     </Pressable>
@@ -455,6 +514,9 @@ const k = StyleSheet.create({
   actions: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 4, marginLeft: -8, paddingRight: 8 },
   actionsSpread: { justifyContent: 'space-around', marginLeft: 0, paddingRight: 0, marginTop: 0 },
   action: { flexDirection: 'row', alignItems: 'center', minHeight: 36 },
+  edited: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 4 },
+  endPair: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  quote: { marginTop: 12, borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
   iconCircle: { width: 34, height: 34, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   iconBox: { width: 24, height: 24, alignItems: 'center', justifyContent: 'center' },
   ring: { position: 'absolute', width: 30, height: 30, borderRadius: 15, borderWidth: 2 },

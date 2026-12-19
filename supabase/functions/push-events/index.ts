@@ -55,6 +55,26 @@ async function once(key: string) {
   const { error } = await admin.from('push_log').insert({ key });
   return !error;
 }
+/*
+ * Crazy Corner @mentions: tell each person named in `text` (by username),
+ * skipping anyone in `skip`. At most 10 people per post / reply, and each
+ * person once per post (so editing or re-saving doesn't repeat it).
+ */
+async function tellMentioned(text: string, skip: Set<string>, who: string, actorId: string, postId: string, kind: 'post' | 'reply') {
+  const names = [...new Set(String(text || '').match(/@[A-Za-z0-9_]{2,30}/g) || [])].map((m) => m.slice(1)).slice(0, 10);
+  for (const name of names) {
+    const safe = name.replace(/[\\%_]/g, '\\$&');
+    const { data } = await admin.from('users').select('id').ilike('name', safe).limit(1);
+    const id = data?.[0]?.id;
+    if (!id || skip.has(id)) continue;
+    skip.add(id);
+    if (!(await once(`mention:${postId}:${id}`))) continue;
+    const title = kind === 'post' ? `${who} mentioned you` : `${who} mentioned you in a reply`;
+    await addToBell(admin, [id], { type: 'feed_mention', message: `${title}: “${clip(text, 80)}”`, actor_id: actorId, data: { postId } });
+    await sendPush(admin, [id], { title, body: clip(text, 160), data: { type: 'feed_post', postId }, category: 'social' });
+  }
+}
+
 /** true while fewer than `max` markers with this prefix exist (a simple daily/hourly cap). */
 async function slot(prefix: string, max: number) {
   for (let k = 0; k < max; k += 1) if (await once(`${prefix}:${k}`)) return true;
@@ -412,11 +432,23 @@ const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
     }
   },
 
-  // New Crazy Corner post → followers (at most once an hour per author)
+  // New Crazy Corner post → whoever it @mentions or quotes (every time), then
+  // followers (at most once an hour per author)
   async feed_posts(r) {
+    const told = new Set<string>([r.user_id]);
+    const who0 = nameOf(await person(r.user_id));
+    if (r.quoted_post_id) {
+      const { data: q } = await admin.from('feed_posts').select('user_id').eq('id', r.quoted_post_id).maybeSingle();
+      if (q?.user_id && !told.has(q.user_id)) {
+        told.add(q.user_id);
+        await addToBell(admin, [q.user_id], { type: 'feed_quote', message: `${who0} quoted your post: “${clip(r.content, 80)}”`, actor_id: r.user_id, data: { postId: r.id } });
+        await sendPush(admin, [q.user_id], { title: `${who0} quoted your post`, body: clip(r.content, 160) || 'Tap to see it', data: { type: 'feed_post', postId: r.id }, category: 'social' });
+      }
+    }
+    await tellMentioned(r.content, told, who0, r.user_id, r.id, 'post');
     if (!(await once(`post:${r.user_id}:${bucket(60)}`))) return;
     const { data } = await admin.from('feed_follows').select('follower_id').eq('following_id', r.user_id).limit(5000);
-    const fans = (data || []).map((x: any) => x.follower_id).filter((id: string) => id !== r.user_id);
+    const fans = (data || []).map((x: any) => x.follower_id).filter((id: string) => !told.has(id));
     if (!fans.length) return;
     const who = nameOf(await person(r.user_id));
     await sendPush(admin, fans, {
@@ -439,6 +471,18 @@ const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
     await sendPush(admin, [post.user_id], { title, body: clip(post.content, 120) || 'Your post', data: { type: 'feed_post', postId: r.post_id }, category: 'social', collapseId: `like-${r.post_id}` });
   },
 
+  // Repost → the post's author, grouped: at most one push per post every 30 minutes
+  async feed_shares(r) {
+    const { data: post } = await admin.from('feed_posts').select('user_id, content, shares_count').eq('id', r.post_id).maybeSingle();
+    if (!post?.user_id || post.user_id === r.user_id) return;
+    if (!(await once(`repost:${r.post_id}:${bucket(30)}`))) return;
+    const who = nameOf(await person(r.user_id));
+    const others = Math.max(0, Number(post.shares_count || 1) - 1);
+    const title = others > 0 ? `${who} and ${others} other${others === 1 ? '' : 's'} reposted your post` : `${who} reposted your post`;
+    await addToBell(admin, [post.user_id], { type: 'feed_repost', message: `${title}: “${clip(post.content, 60)}”`, actor_id: r.user_id, data: { postId: r.post_id } });
+    await sendPush(admin, [post.user_id], { title, body: clip(post.content, 120) || 'Your post', data: { type: 'feed_post', postId: r.post_id }, category: 'social', collapseId: `repost-${r.post_id}` });
+  },
+
   // Reply → the post's author, and the person whose reply was answered
   async feed_comments(r) {
     const { data: post } = await admin.from('feed_posts').select('user_id').eq('id', r.post_id).maybeSingle();
@@ -451,13 +495,14 @@ const handlers: Record<string, (r: any, old: any) => Promise<void>> = {
     if (post?.user_id) targets.add(post.user_id);
     if (parentAuthor) targets.add(parentAuthor);
     targets.delete(r.user_id);
-    if (!targets.size) return;
     const who = nameOf(await person(r.user_id));
     for (const id of targets) {
       const title = id === parentAuthor ? `${who} replied to you` : `${who} replied to your post`;
       await addToBell(admin, [id], { type: 'feed_reply', message: `${title}: “${clip(r.content, 80)}”`, actor_id: r.user_id, data: { postId: r.post_id } });
       await sendPush(admin, [id], { title, body: clip(r.content, 160), data: { type: 'feed_post', postId: r.post_id }, category: 'social' });
     }
+    // @mentions in the reply (people already told above aren't told twice)
+    await tellMentioned(r.content, new Set<string>([r.user_id, ...targets]), who, r.user_id, r.post_id, 'reply');
   },
 
   // Follow → the person followed (once per pair per day)

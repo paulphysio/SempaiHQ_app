@@ -6,7 +6,7 @@ import { useNavigation, useRoute, useIsFocused } from '@react-navigation/native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { fetchTimeline, fetchNewSince, findUserByName, postImages, displayName } from '../services/feed';
-import { useFeed, startFeed, rememberPosts, loadMarks, requireSignIn } from '../services/feedStore';
+import { useFeed, startFeed, rememberPosts, loadMarks, requireSignIn, isHidden } from '../services/feedStore';
 import { useFeedColors, Avatar, PostRow, Tabs } from '../components/feed/FeedKit';
 import { Composer, Viewer, usePostMenu } from '../components/feed/FeedUI';
 import { toast } from '../components/Toast';
@@ -35,6 +35,8 @@ export default function FeedScreen() {
   const meLoaded = useFeed((s) => s.meLoaded);
   const followingMap = useFeed((s) => s.following);
   const removed = useFeed((s) => s.removed);
+  const muted = useFeed((s) => s.muted);
+  const blocked = useFeed((s) => s.blocked);
   const followingKey = useMemo(() => Object.keys(followingMap).filter((k) => followingMap[k]).sort().join(','), [followingMap]);
 
   const [tab, setTab] = useState('all'); // 'all' | 'following'
@@ -47,6 +49,7 @@ export default function FeedScreen() {
   const [fresh, setFresh] = useState([]); // new posts waiting above
   const [composeOpen, setComposeOpen] = useState(false);
   const [replyTo, setReplyTo] = useState(null);
+  const [quote, setQuote] = useState(null);
   const [viewer, setViewer] = useState(null);
   const listRef = useRef(null);
 
@@ -165,9 +168,14 @@ export default function FeedScreen() {
 
   const [menuEl, openMenu] = usePostMenu(c, {
     onDeleted: (post) => setItems((cur) => cur.filter((it) => it.post.id !== post.id)),
+    onQuote: (post) => requireSignIn('quote posts') && setQuote(post),
   });
 
-  const visible = useMemo(() => items.filter((it) => !removed[it.post.id]), [items, removed]);
+  // Deleted posts go; so do posts by people I muted or blocked (and their reposts).
+  const visible = useMemo(
+    () => items.filter((it) => !removed[it.post.id] && !isHidden(it.post, { muted, blocked }) && !(it.by && (muted[it.by.id] || blocked[it.by.id]))),
+    [items, removed, muted, blocked],
+  );
 
   const renderItem = ({ item }) => {
     const { post, by } = item;
@@ -183,6 +191,8 @@ export default function FeedScreen() {
         onImage={(i) => setViewer({ urls: postImages(post), index: i, post })}
         onReply={() => requireSignIn('reply') && setReplyTo({ post })}
         onShare={() => openMenu(post, 'share')}
+        onRepost={(p) => openMenu(p, 'repost')}
+        onQuoted={openPost}
         onMention={openMention}
       />
     );
@@ -222,7 +232,16 @@ export default function FeedScreen() {
                 <Pressable onPress={toTop} accessibilityRole="header" style={{ flex: 1 }}>
                   <Text style={[s.headTitle, { color: c.text }]}>Crazy Corner</Text>
                 </Pressable>
-                <View style={s.headSide} />
+                <View style={[s.headSide, { flexDirection: 'row', justifyContent: 'flex-end', gap: 16 }]}>
+                  <Pressable onPress={() => navigation.push('FeedSearch')} hitSlop={8} accessibilityRole="button" accessibilityLabel="Search">
+                    <Ionicons name="search" size={22} color={c.text} />
+                  </Pressable>
+                  {me?.id ? (
+                    <Pressable onPress={() => navigation.push('FeedList', { kind: 'bookmarks' })} hitSlop={8} accessibilityRole="button" accessibilityLabel="Bookmarks">
+                      <Ionicons name="bookmark-outline" size={22} color={c.text} />
+                    </Pressable>
+                  ) : null}
+                </View>
               </View>
               <Tabs tabs={[['all', 'For you'], ['following', 'Following']]} value={tab} onChange={chooseTab} c={c} style={{ backgroundColor: c.bg }} />
               <AnimatedFlatList
@@ -280,6 +299,19 @@ export default function FeedScreen() {
         />
       ) : null}
       {replyTo ? <Composer me={me} c={c} replyTo={replyTo} onClose={() => setReplyTo(null)} onPosted={() => setReplyTo(null)} /> : null}
+      {quote ? (
+        <Composer
+          me={me}
+          c={c}
+          quote={quote}
+          onClose={() => setQuote(null)}
+          onPosted={(post) => {
+            setQuote(null);
+            setItems((cur) => [{ key: post.id, at: post.created_at, post, by: null }, ...cur]);
+            toTop();
+          }}
+        />
+      ) : null}
       {viewer ? (
         <Viewer
           {...viewer}
@@ -327,7 +359,7 @@ const s = StyleSheet.create({
   page: Platform.OS === 'web' ? { ...StyleSheet.absoluteFillObject } : { flex: 1 },
   column: { flex: 1, width: '100%', maxWidth: 600, alignSelf: 'center' },
   headRow: { height: HEAD_ROW, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16 },
-  headSide: { width: 40 },
+  headSide: { width: 64 },
   headTitle: { textAlign: 'center', fontSize: 17, fontWeight: '800', letterSpacing: 0.2 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 32, paddingVertical: 60, gap: 10 },
   emptyTitle: { fontSize: 15, textAlign: 'center' },
