@@ -16,6 +16,14 @@ import { toast } from '../components/Toast';
 import { space } from '../theme/tokens';
 import { DetailHero, ChapterRow, TagRow, makeDetailStyles, STATUS, formatCount } from '../components/detail/DetailKit';
 import { BOTTOM_NAV_CLEARANCE } from '../components/GlobalBottomNav';
+import { gelAlert } from '../components/gel/GelAlert';
+import { useOnline } from '../hooks/useOnline';
+import {
+  MANGA_OFFLINE_SUPPORTED,
+  getMangaDownload,
+  downloadManga,
+  deleteMangaDownload,
+} from '../services/mangaOffline';
 
 /*
  * Same layout as Novel Detail (components/detail/DetailKit), which mirrors
@@ -45,6 +53,20 @@ const MangaDetailScreen = () => {
   const [readingProgress, setReadingProgress] = useState(null);
   const contentFade = useRef(new Animated.Value(0)).current;
   const hasLoaded = useRef(false);
+  const isOnline = useOnline();
+  const offline = isOnline === false;
+  // Offline downloads: saved chapter ids, and progress while downloading.
+  const [savedIds, setSavedIds] = useState(() => new Set());
+  const [dl, setDl] = useState(null); // { done, total } while downloading
+  const stopDl = useRef(false);
+
+  const loadSaved = useCallback(async () => {
+    const entry = await getMangaDownload(id).catch(() => null);
+    setSavedIds(new Set(Object.keys(entry?.chapters || {})));
+    return entry;
+  }, [id]);
+  useEffect(() => { loadSaved(); }, [loadSaved]);
+  useEffect(() => () => { stopDl.current = true; }, []);
 
   const activePublicKey = useMemo(() => {
     try {
@@ -82,6 +104,21 @@ const MangaDetailScreen = () => {
     } catch (e) {
       // Offline / flaky connection: open the last copy of this page we saw.
       const cached = await cacheValue(`manga:${id}`);
+      if (!cached?.manga) {
+        // Never opened this page online on this phone, but chapters were downloaded.
+        const entry = await getMangaDownload(id).catch(() => null);
+        if (entry?.manga) {
+          setManga(entry.manga);
+          setChapters(
+            Object.values(entry.chapters || {})
+              .map((c) => c.chapter)
+              .sort((a, b) => a.chapter_number - b.chapter_number)
+          );
+          setLoadError(null);
+          Animated.timing(contentFade, { toValue: 1, duration: 320, useNativeDriver: true }).start();
+          return;
+        }
+      }
       if (cached?.manga) {
         setManga(cached.manga);
         setChapters(cached.chapters || []);
@@ -185,9 +222,60 @@ const MangaDetailScreen = () => {
     [navigation, id]
   );
 
-  const shownChapters = useMemo(() => (newestFirst ? [...chapters].reverse() : chapters), [chapters, newestFirst]);
-  const first = chapters[0];
-  const latest = chapters[chapters.length - 1];
+  const handleDownload = useCallback(async () => {
+    if (dl || !manga) return;
+    const run = async () => {
+      if (offline) {
+        toast.info('Connect to the internet to download chapters.');
+        return;
+      }
+      stopDl.current = false;
+      setDl({ done: 0, total: chapters.length - savedIds.size });
+      try {
+        const res = await downloadManga({
+          manga,
+          chapters,
+          walletAddress: wallet?.publicKey ? String(wallet.publicKey) : null,
+          onProgress: (p) => setDl({ done: p.done, total: p.total }),
+          shouldStop: () => stopDl.current,
+        });
+        await loadSaved();
+        const parts = [];
+        if (res.saved) parts.push(`Saved ${res.saved} chapter${res.saved === 1 ? '' : 's'} for offline reading.`);
+        if (res.locked) parts.push(`${res.locked} locked chapter${res.locked === 1 ? '' : 's'} skipped — unlock or subscribe to download ${res.locked === 1 ? 'it' : 'them'}.`);
+        if (res.failed) parts.push(`${res.failed} couldn't download — try again on a better connection.`);
+        if (!parts.length) parts.push('Everything you can read is already saved.');
+        if (res.saved) toast.success(parts.join(' ')); else toast.info(parts.join(' '));
+      } catch (e) {
+        toast.error(`Download failed — ${e.message}`);
+      } finally {
+        setDl(null);
+      }
+    };
+    if (!savedIds.size) return run();
+    gelAlert('Offline chapters', `${savedIds.size} chapter${savedIds.size === 1 ? ' is' : 's are'} saved on this phone.`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Remove downloads',
+        style: 'destructive',
+        onPress: async () => {
+          await deleteMangaDownload(id);
+          await loadSaved();
+          toast.info('Removed from downloads');
+        },
+      },
+      ...(savedIds.size < chapters.length && !offline ? [{ text: 'Download new chapters', onPress: run }] : []),
+    ]);
+  }, [dl, manga, chapters, savedIds, offline, wallet?.publicKey, loadSaved, id]);
+
+  // Offline: only the chapters saved on this phone can be opened.
+  const readable = useMemo(
+    () => (offline ? chapters.filter((c) => savedIds.has(String(c.id))) : chapters),
+    [offline, chapters, savedIds]
+  );
+  const shownChapters = useMemo(() => (newestFirst ? [...readable].reverse() : readable), [readable, newestFirst]);
+  const first = readable[0];
+  const latest = readable[readable.length - 1];
   const resumeKey = readingProgress ? String(readingProgress.chapter_key) : null;
   const resumePct = readingProgress ? Math.max(0, Math.min(100, Number(readingProgress.scroll_pct) || 0)) : 0;
 
@@ -223,6 +311,7 @@ const MangaDetailScreen = () => {
         title={manga.title}
         author={{ name: creatorName, onPress: openCreator }}
         chips={[
+          offline ? { label: 'Offline', icon: 'wifi', color: colors.warning } : null,
           isAdult ? { label: '18+', color: colors.danger } : null,
           status ? { label: status.label, dot: true, color: statusColor } : null,
           { label: formatCount(manga.viewers_count), icon: 'eye', accessibilityLabel: String(manga.viewers_count || 0) + ' views' },
@@ -247,7 +336,20 @@ const MangaDetailScreen = () => {
           onPress: () => (resumeKey !== null ? openChapter(readingProgress.chapter_key) : first && openChapter(first.id)),
         }}
         secondary={
-          latest && chapters.length > 1
+          MANGA_OFFLINE_SUPPORTED
+            ? {
+                icon: dl ? 'spinner' : savedIds.size ? 'check-circle' : 'arrow-circle-down',
+                label: dl
+                  ? `Saving ${dl.done}/${dl.total}`
+                  : savedIds.size
+                  ? `Downloaded · ${savedIds.size}`
+                  : 'Download',
+                accessibilityLabel: savedIds.size
+                  ? `${savedIds.size} chapters downloaded. Tap to manage downloads`
+                  : 'Download chapters for offline reading',
+                onPress: dl ? undefined : handleDownload,
+              }
+            : latest && readable.length > 1
             ? { icon: 'fast-forward', label: `Latest Ch. ${latest.chapter_number}`, onPress: () => openChapter(latest.id) }
             : openCreator
             ? { icon: 'paint-brush', label: 'Creator', onPress: openCreator }
@@ -260,8 +362,8 @@ const MangaDetailScreen = () => {
             : undefined
         }
         section={{
-          title: 'Chapters',
-          count: chapters.length,
+          title: offline ? 'Saved chapters' : 'Chapters',
+          count: readable.length,
           newestFirst,
           onToggleSort: () => setNewestFirst((v) => !v),
         }}
@@ -302,6 +404,7 @@ const MangaDetailScreen = () => {
                 title={item.title || `Chapter ${item.chapter_number}`}
                 state={resume ? 'resume' : item.is_premium ? 'premium' : 'free'}
                 resumePct={resumePct}
+                badge={savedIds.has(String(item.id)) ? { icon: 'download', label: 'Saved' } : undefined}
                 onPress={() => openChapter(item.id)}
                 styles={styles}
                 colors={colors}
@@ -312,7 +415,11 @@ const MangaDetailScreen = () => {
         ListHeaderComponent={header}
         ListFooterComponent={footer}
         ListEmptyComponent={
-          <EmptyState icon="paint-brush" title="No chapters yet" subtitle="The creator hasn’t published any chapters yet." />
+          offline ? (
+            <EmptyState icon="download" title="No saved chapters" subtitle="Tap “Download” while you’re connected to read this series offline." />
+          ) : (
+            <EmptyState icon="paint-brush" title="No chapters yet" subtitle="The creator hasn’t published any chapters yet." />
+          )
         }
         showsVerticalScrollIndicator={false}
         initialNumToRender={14}

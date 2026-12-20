@@ -36,30 +36,24 @@ function parseStorageUrl(imageUrl: string): { bucket: string; path: string } | n
   return { bucket: m[1], path: decodeURIComponent(m[2]) };
 }
 
-async function resolveUserId(req: Request, bodyWallet?: string): Promise<string | null> {
-  // Prefer Supabase Auth JWT (email -> users.id), fall back to wallet address.
+// Who is reading: only the signed-in account (Supabase Auth token) counts.
+// Accounts are matched by auth id (email and Seeker/web3 sign-ins alike), then
+// by email. A wallet address in the request body is NOT trusted: wallet
+// addresses are public, so anyone could have read a subscriber's pages with it.
+async function resolveUserId(req: Request): Promise<string | null> {
   const jwt = req.headers.get("authorization")?.replace(/^Bearer /, "");
-  if (jwt) {
-    try {
-      const jwtBody = await verifiedClaims(jwt);
-      if (typeof jwtBody?.email === "string") {
-        const { data } = await supabaseAdmin
-          .from("users")
-          .select("id")
-          .eq("email", jwtBody.email)
-          .maybeSingle();
-        if (data?.id) return data.id;
-      }
-    } catch (_) { /* fall through to wallet */ }
-  }
-  if (bodyWallet) {
-    const { data } = await supabaseAdmin
-      .from("users")
-      .select("id")
-      .eq("wallet_address", bodyWallet)
-      .maybeSingle();
-    if (data?.id) return data.id;
-  }
+  if (!jwt) return null;
+  try {
+    const { sub, email } = await verifiedClaims(jwt);
+    if (sub) {
+      const { data } = await supabaseAdmin.from("users").select("id").eq("id", sub).maybeSingle();
+      if (data?.id) return data.id;
+    }
+    if (email) {
+      const { data } = await supabaseAdmin.from("users").select("id").eq("email", email).limit(2);
+      if (data?.length === 1) return data[0].id;
+    }
+  } catch (_) { /* treated as signed out */ }
   return null;
 }
 
@@ -122,7 +116,7 @@ serve(withCors(async (req) => {
       return new Response(JSON.stringify({ error: "POST only" }), { status: 405 });
     }
     const body = await req.json();
-    const { chapterId, walletAddress } = body as { chapterId: string; walletAddress?: string };
+    const { chapterId } = body as { chapterId: string };
     if (!chapterId) {
       return new Response(JSON.stringify({ error: "chapterId required" }), { status: 400 });
     }
@@ -167,7 +161,7 @@ serve(withCors(async (req) => {
       return new Response(JSON.stringify({ ticket }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
 
-    const userId = await resolveUserId(req, walletAddress);
+    const userId = await resolveUserId(req);
     let allowed = await hasAccess(userId, chapter.manga_id, chapterId);
     let preview = false;
 

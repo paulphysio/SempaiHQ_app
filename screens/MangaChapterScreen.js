@@ -54,6 +54,8 @@ import {
 import bs58 from 'bs58';
 import MangaCommentSection from '../components/MangaCommentSection';
 import ChapterTipJar from '../components/ChapterTipJar';
+import { useOnline } from '../hooks/useOnline';
+import { getOfflineChapter } from '../services/mangaOffline';
 import { useTheme } from '../context/ThemeContext';
 import pioneerBadge from '../assets/badges/pioneer.webp';
 import {
@@ -317,6 +319,26 @@ const MangaChapterScreen = () => {
   const [subscription, setSubscription] = useState(null);
   const [subscribing, setSubscribing] = useState(null); // 'monthly-SOL' | 'days21-USDC' | ...
   const usdcPrice = 1;
+  // Downloaded copy of this chapter (services/mangaOffline.js): undefined while
+  // checking, null if not saved. Saved chapters read from the phone's files,
+  // with or without a connection.
+  const isOnline = useOnline();
+  const [offlineCopy, setOfflineCopy] = useState(undefined);
+  const offlineRef = useRef(null);
+  useEffect(() => {
+    let alive = true;
+    setOfflineCopy(undefined);
+    offlineRef.current = null;
+    getOfflineChapter(mangaId, chapterId)
+      .catch(() => null)
+      .then((c) => {
+        if (!alive) return;
+        offlineRef.current = c || null;
+        if (c) setPages(c.pages);
+        setOfflineCopy(c || null);
+      });
+    return () => { alive = false; };
+  }, [mangaId, chapterId]);
 
   const isWalletConnected = !!wallet?.publicKey;
   const activePublicKey = useMemo(() => {
@@ -570,6 +592,11 @@ const MangaChapterScreen = () => {
       setIsLocked(true);
     } catch (error) {
       console.error('Error checking access:', error);
+      if (offlineRef.current) {
+        // Couldn't reach the server, but this chapter was downloaded while it was readable.
+        setIsLocked(false);
+        return;
+      }
       setError('Failed to verify chapter access.');
       setIsLocked(true);
       setTimeout(() => setError(null), 5000);
@@ -1315,6 +1342,18 @@ const MangaChapterScreen = () => {
       setLoading(false);
       return;
     }
+    if (offlineCopy === undefined) return; // still checking for a downloaded copy
+
+    if (offlineCopy) {
+      // Show the saved chapter straight away; refresh from the server only when online.
+      setManga((m) => m || offlineCopy.manga);
+      setChapter((c) => c || offlineCopy.chapter);
+      setChapterList((l) => (l.length ? l : offlineCopy.chapterList));
+      setIsPremium(!!offlineCopy.chapter?.is_premium);
+      setIsLocked(false);
+      setLoading(false);
+      if (isOnline === false) return;
+    }
 
     if (!isWalletConnected) {
       setLoading(false);
@@ -1328,18 +1367,21 @@ const MangaChapterScreen = () => {
         fetchManga(mangaId, chapterId),
         fetchChapterList(),
       ]);
+      // A dropped connection doesn't matter when the chapter is on the phone.
+      if (offlineRef.current) setError(null);
     };
     initialize();
-  }, [mangaId, chapterId, fetchManga, fetchUserBalances, fetchPrices, isWalletConnected, fetchChapterList]);
+  }, [mangaId, chapterId, fetchManga, fetchUserBalances, fetchPrices, isWalletConnected, fetchChapterList, offlineCopy, isOnline]);
 
   useEffect(() => {
+    if (offlineRef.current && isOnline === false) return; // saved copy, no way to check
     if (manga && chapter) {
       checkAccess(userId, manga, chapter);
       if (isWalletConnected) {
         checkHasReadChapter();
       }
     }
-  }, [manga, chapter, userId, checkAccess, checkHasReadChapter, isWalletConnected]);
+  }, [manga, chapter, userId, checkAccess, checkHasReadChapter, isWalletConnected, isOnline]);
 
   // Load signed page URLs once access is confirmed — or as a preview for the
   // first chapter when locked (the edge function returns only preview pages).
@@ -1524,7 +1566,7 @@ const MangaChapterScreen = () => {
     navigation.canGoBack() ? navigation.goBack() : navigation.navigate('MangaDetail', { id: mangaId });
 
   /* ───────────── early states ───────────── */
-  if (!isWalletConnected) {
+  if (!isWalletConnected && !offlineCopy) {
     return (
       <SafeAreaView style={styles.container}>
         <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} backgroundColor={themeColors.bg} />

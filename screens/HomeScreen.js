@@ -21,6 +21,7 @@ import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import { useGoogleAuth } from '../components/GoogleAuthProvider';
 import { supabase } from '../services/supabaseClient';
 import { getAllReadingProgress } from '../services/readingProgress';
+import { listMangaDownloads } from '../services/mangaOffline';
 import { getCachedNovelsOffline, isErrorNetworkError, clearOldCache, clearCorruptedFiles } from '../services/offlineCache';
 import { useTheme } from '../context/ThemeContext';
 import ScreenSkeleton, { HOME } from '../components/ScreenSkeleton';
@@ -389,7 +390,9 @@ const Home = () => {
       setMangaLoading(true);
       try {
         if (isOnline === false) {
-          if (alive) setManga([]);
+          // Offline: the comics downloaded on this phone.
+          const saved = await listMangaDownloads().catch(() => []);
+          if (alive) setManga(saved);
           return;
         }
         const { data, error } = await supabase
