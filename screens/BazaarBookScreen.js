@@ -1,3 +1,4 @@
+import ShareSheet from '../components/ShareSheet';
 import React, { useState, useEffect, useContext, useCallback, useRef } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, Image, ActivityIndicator, Modal, TextInput, KeyboardAvoidingView, Platform, RefreshControl, Pressable } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -54,6 +55,7 @@ const BazaarBookScreen = () => {
   const bottomNavClearance = Math.max(insets.bottom, 8) + 12 + 68 + 8;
 
   const [book, setBook] = useState(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [authorWallet, setAuthorWallet] = useState(null);
   const [user, setUser] = useState(null);
   const [purchase, setPurchase] = useState(null);
@@ -412,6 +414,7 @@ const BazaarBookScreen = () => {
           secondary={secondary}
           synopsis={book.description}
           onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
+          onShare={() => setShareOpen(true)}
           styles={kit}
           colors={colors}
           isDark={isDark}
@@ -516,6 +519,7 @@ const BazaarBookScreen = () => {
       >
         <GelInput multiline placeholder="Reason (optional)" value={refundReason} onChangeText={setRefundReason} />
       </GelModal>
+      <ShareSheet visible={shareOpen} onClose={() => setShareOpen(false)} kind="book" id={book?.id} title={book?.title} />
     </View>
   );
 };

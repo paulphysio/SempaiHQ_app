@@ -188,6 +188,7 @@ export const DetailHero = ({
   children,
   section,
   onBack,
+  onShare,
   styles,
   colors,
   isDark,
@@ -209,11 +210,12 @@ export const DetailHero = ({
       />
       <View style={styles.bannerTop}>
         {onBack ? <GelOrb icon="arrow-left" size={36} onPress={onBack} label="Go back" breathe={false} /> : <View />}
-        <View style={styles.chips}>
+        <View style={[styles.chips, onShare ? { flex: 1, marginHorizontal: 8 } : null]}>
           {chips.filter(Boolean).map((chip) => (
             <BannerChip key={chip.label} chip={chip} styles={styles} colors={colors} />
           ))}
         </View>
+        {onShare ? <GelOrb icon="share-alt" size={36} onPress={onShare} label="Share" breathe={false} /> : null}
       </View>
     </View>
 

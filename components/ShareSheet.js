@@ -11,10 +11,10 @@ import { toast } from './Toast';
 const APP = 'https://app.sempaihq.com';
 const CARD = 'https://www.sempaihq.com/api/og';
 
-/** Build the share link + card for kind 'novel' | 'manga', title id, and optional chapter (novel index / manga chapter id). */
+/** Build the share link + card for kind 'novel' | 'manga' | 'book' (Bazaar), title id, and optional chapter (novel index / manga chapter id). */
 export function shareTarget({ kind, id, chapter }) {
-  const hasCh = chapter !== undefined && chapter !== null && chapter !== '';
-  const path = `/${kind}/${id}${hasCh ? `/chapter/${chapter}` : ''}`;
+  const hasCh = kind !== 'book' && chapter !== undefined && chapter !== null && chapter !== '';
+  const path = kind === 'book' ? `/bazaar/${id}` : `/${kind}/${id}${hasCh ? `/chapter/${chapter}` : ''}`;
   return {
     url: `${APP}${path}`,
     card: `${CARD}?kind=${kind}&id=${id}${hasCh ? `&ch=${encodeURIComponent(chapter)}` : ''}`,
@@ -28,7 +28,7 @@ export default function ShareSheet({ visible, onClose, kind = 'novel', id, chapt
   if (!id) return null;
   const { url, card } = shareTarget({ kind, id, chapter });
   const what = chapterLabel ? `${chapterLabel}${chapterTitle ? `: ${chapterTitle}` : ''} of ${title}` : title;
-  const text = `Reading ${what} on @HomeforSempai 📖`;
+  const text = kind === 'book' ? `Found ${what} in the @HomeforSempai Bazaar 📚` : `Reading ${what} on @HomeforSempai 📖`;
 
   const postX = async () => {
     const intent = `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(url)}`;

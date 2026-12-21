@@ -1,3 +1,4 @@
+import ShareSheet from '../components/ShareSheet';
 import React, { useState, useEffect, useCallback, useContext, useRef, useMemo } from 'react';
 import { View, Text, Pressable, FlatList, Animated, StyleSheet, RefreshControl, Platform } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -36,6 +37,7 @@ const NovelDetailScreen = () => {
   const styles = useMemo(() => makeDetailStyles(colors, isDark), [colors, isDark]);
 
   const [novel, setNovel] = useState(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [novelChapters, setNovelChapters] = useState(null);
   const [isSavedOffline, setIsSavedOffline] = useState(false);
   const [savingOffline, setSavingOffline] = useState(false);
@@ -428,6 +430,7 @@ const NovelDetailScreen = () => {
           onToggleSort: () => setNewestFirst((v) => !v),
         }}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
+        onShare={offline ? undefined : () => setShareOpen(true)}
         styles={styles}
         colors={colors}
         isDark={isDark}
@@ -504,6 +507,7 @@ const NovelDetailScreen = () => {
           <GoogleSignInButton />
         </View>
       </Sheet>
+      <ShareSheet visible={shareOpen} onClose={() => setShareOpen(false)} kind="novel" id={id} title={novel?.title} />
     </View>
   );
 };

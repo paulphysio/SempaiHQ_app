@@ -1,3 +1,4 @@
+import ShareSheet from '../components/ShareSheet';
 import React, { useState, useEffect, useMemo, useContext, useCallback, useRef } from 'react';
 import { View, Text, FlatList, RefreshControl, Animated } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -41,6 +42,7 @@ const MangaDetailScreen = () => {
   const isWalletConnected = !!wallet?.publicKey;
 
   const [manga, setManga] = useState(null);
+  const [shareOpen, setShareOpen] = useState(false);
   const [chapters, setChapters] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -407,6 +409,7 @@ const MangaDetailScreen = () => {
           onToggleSort: () => setNewestFirst((v) => !v),
         }}
         onBack={navigation.canGoBack() ? () => navigation.goBack() : undefined}
+        onShare={offline ? undefined : () => setShareOpen(true)}
         styles={styles}
         colors={colors}
         isDark={isDark}
@@ -486,6 +489,7 @@ const MangaDetailScreen = () => {
         />
         <View style={{ height: space.xl }} />
       </Sheet>
+      <ShareSheet visible={shareOpen} onClose={() => setShareOpen(false)} kind="manga" id={id} title={manga?.title} />
     </View>
   );
 };
