@@ -33,6 +33,7 @@ import {
 import { toast } from '../components/Toast';
 
 import { gelAlert } from '../components/gel/GelAlert';
+import ProfileCardSheet from '../components/ProfileCardSheet';
 // ---------------------------------------------------------------------------------------------
 // Cosmetic "reader rank", derived from total reading time. Thresholds are in seconds; tweak freely.
 // ---------------------------------------------------------------------------------------------
@@ -92,6 +93,7 @@ const ProfileScreen = () => {
   const reduceMotion = useReduceMotion();
 
   const [creatorData, setCreatorData] = useState(null);
+  const [cardOpen, setCardOpen] = useState(false);
   const [novels, setNovels] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -392,6 +394,27 @@ const ProfileScreen = () => {
         <SpeechBubble palette={palette}>
           <Text style={styles.bioText}>{creatorData?.bio || 'No bio provided.'}</Text>
         </SpeechBubble>
+
+        {creatorData?.id ? (
+          <View style={{ marginTop: 14, alignSelf: 'stretch' }}>
+            <InkButton
+              label={isOwnProfile ? 'SHARE MY CARD' : 'SHARE PROFILE CARD'}
+              palette={palette}
+              isDark={isDark}
+              variant="ghost"
+              icon={<FontAwesome5 name="id-card" size={14} color={palette.textPrimary} />}
+              onPress={() => setCardOpen(true)}
+            />
+            <ProfileCardSheet
+              visible={cardOpen}
+              onClose={() => setCardOpen(false)}
+              userId={creatorData.id}
+              name={displayName}
+              own={isOwnProfile}
+              creator={false}
+            />
+          </View>
+        ) : null}
       </View>
     </MangaPanel>
   );
