@@ -220,7 +220,16 @@ const CreatorsProfileScreen = () => {
       const [badgesRes, profileRes, novelsRes, readingRes] = await Promise.all([
         supabase.from('user_badges').select('*, badges(*)').eq('user_id', user.id),
         supabase.from('writer_profiles').select('bio, twitter, discord, website').eq('user_id', user.id).maybeSingle(),
-        supabase.from('novels').select('id, title, image, summary').eq('user_id', user.id).eq('is_visible', true),
+        Promise.all([
+          supabase.from('novels').select('id, title, image, summary, viewers_count').eq('user_id', user.id).eq('is_visible', true),
+          supabase.from('manga').select('id, title, cover_image, summary, viewers_count').eq('user_id', user.id).eq('is_visible', true),
+        ]).then(([n, m]) => ({
+          // Novels and comics together, most-read first (comics were missing here).
+          data: [
+            ...(n?.data || []).map((x) => ({ ...x, kind: 'novel' })),
+            ...(m?.data || []).map((x) => ({ ...x, image: x.cover_image, kind: 'manga' })),
+          ].sort((a, b) => (b.viewers_count || 0) - (a.viewers_count || 0)),
+        })),
         Promise.resolve(getUserReadingTime(user.id)).catch(() => null),
       ]);
       if (!alive()) return;
@@ -958,9 +967,9 @@ const CreatorsProfileScreen = () => {
         {novels.length > 0 ? (
           <View style={styles.workGrid}>
             {novels.map((novel, i) => (
-              <StaggerIn key={novel.id} index={i} base={450} step={90} from={20} reduceMotion={reduceMotion} style={styles.workCell}>
+              <StaggerIn key={`${novel.kind}-${novel.id}`} index={i} base={450} step={90} from={20} reduceMotion={reduceMotion} style={styles.workCell}>
                 <PressScale
-                  onPress={() => navigation.navigate('NovelDetail', { id: novel.id })}
+                  onPress={() => navigation.navigate(novel.kind === 'manga' ? 'MangaDetail' : 'NovelDetail', { id: novel.id })}
                   accessibilityLabel={`Open ${novel.title}`}
                   scaleTo={0.96}
                 >
@@ -971,7 +980,7 @@ const CreatorsProfileScreen = () => {
                         <Image source={{ uri: novel.image }} style={styles.workImg} resizeMode="cover" />
                       ) : (
                         <View style={[styles.workImg, styles.workImgEmpty]}>
-                          <FontAwesome5 name="book" size={30} color={palette.textMuted} />
+                          <FontAwesome5 name={novel.kind === 'manga' ? 'paint-brush' : 'book'} size={30} color={palette.textMuted} />
                         </View>
                       )}
                     </View>

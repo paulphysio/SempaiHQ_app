@@ -85,13 +85,13 @@ export default function PassPromo({ enabled, onOpen }) {
         transform: [{ translateY: slide.interpolate({ inputRange: [0, 1], outputRange: [140, 0] }) }],
       }]}
     >
-      <LinearGradient colors={['#2B1550', '#5B21B6', '#C026D3']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={st.card}>
+      <LinearGradient colors={['#FF9A55', '#F36316', '#9A3412']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={st.card}>
         <Pressable onPress={() => close()} hitSlop={10} style={st.x} accessibilityRole="button" accessibilityLabel="Close">
           <Ionicons name="close" size={16} color="rgba(255,255,255,0.85)" />
         </Pressable>
         <View style={st.row}>
           <View style={st.badge}>
-            <FontAwesome5 name="ticket-alt" size={18} color="#FDE68A" />
+            <FontAwesome5 name="ticket-alt" size={18} color="#FFFFFF" />
           </View>
           <View style={{ flex: 1, paddingRight: 18 }}>
             <Text style={st.title}>{clock.open ? 'Kaiji tournaments are live ⚔️' : 'Kaiji tournaments this weekend ⚔️'}</Text>
@@ -135,6 +135,6 @@ const st = StyleSheet.create({
   cell: { flexDirection: 'row', alignItems: 'baseline', backgroundColor: 'rgba(0,0,0,0.22)', borderRadius: 8, paddingHorizontal: 7, paddingVertical: 4 },
   num: { color: '#fff', fontSize: 16, fontWeight: '800', fontVariant: ['tabular-nums'] },
   unit: { color: 'rgba(255,255,255,0.7)', fontSize: 11, fontWeight: '700', marginLeft: 1 },
-  cta: { backgroundColor: '#FDE68A', height: 38, paddingHorizontal: 18, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
-  ctaText: { color: '#3B0764', fontWeight: '900', fontSize: 14 },
+  cta: { backgroundColor: '#FFFFFF', height: 38, paddingHorizontal: 18, borderRadius: 19, alignItems: 'center', justifyContent: 'center' },
+  ctaText: { color: '#C2410C', fontWeight: '900', fontSize: 14 },
 });

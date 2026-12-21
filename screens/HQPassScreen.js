@@ -76,23 +76,23 @@ export default function HQPassScreen() {
       <ScrollView contentContainerStyle={{ padding: 16, paddingTop: 6, paddingBottom: 130 }}>
         {/* the pass */}
         <View style={{ borderRadius: 30, overflow: 'hidden', shadowColor: colors.accent, shadowOpacity: 0.35, shadowRadius: 24, shadowOffset: { width: 0, height: 14 }, elevation: 12 }}>
-          <LinearGradient colors={active ? ['#ff9a55', '#f36316', '#7c2d12'] : isDark ? ['#2a2b38', '#15161f'] : ['#e7ecf7', '#cdd6ea']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: 22, minHeight: 190 }}>
+          <LinearGradient colors={active ? ['#ff9a55', '#f36316', '#7c2d12'] : ['#e0793f', '#b84a12', '#4a1d0a']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ padding: 22, minHeight: 190 }}>
             <LinearGradient colors={['rgba(255,255,255,0.35)', 'rgba(255,255,255,0)']} style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 90 }} />
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
               <Image source={require('../assets/icon.png')} style={{ width: 46, height: 46, borderRadius: 23, borderWidth: 2, borderColor: 'rgba(255,255,255,0.7)' }} />
               <View style={{ flex: 1 }}>
-                <Text style={{ color: active ? '#fff' : colors.textPrimary, fontWeight: '900', fontSize: 13, letterSpacing: 3 }}>SEMPAI HQ</Text>
-                <Text style={{ color: active ? '#fff' : colors.textPrimary, fontFamily: 'Yoruka', fontSize: 26 }}>Access Pass</Text>
+                <Text style={{ color: '#fff', fontWeight: '900', fontSize: 13, letterSpacing: 3 }}>SEMPAI HQ</Text>
+                <Text style={{ color: '#fff', fontFamily: 'Yoruka', fontSize: 26 }}>Access Pass</Text>
               </View>
-              <Icon name="ticket-alt" size={26} color={active ? '#fff' : colors.textMuted} />
+              <Icon name="ticket-alt" size={26} color={'rgba(255,255,255,0.75)'} />
             </View>
             <View style={{ flex: 1 }} />
             {status == null ? (
-              <ActivityIndicator color={active ? '#fff' : colors.accent} style={{ alignSelf: 'flex-start', marginTop: 34 }} />
+              <ActivityIndicator color="#fff" style={{ alignSelf: 'flex-start', marginTop: 34 }} />
             ) : (
               <View style={{ marginTop: 30 }}>
-                <Text style={{ color: active ? 'rgba(255,255,255,0.85)' : colors.textMuted, fontWeight: '800', fontSize: 12, letterSpacing: 1.5 }}>{active ? 'ACTIVE UNTIL' : 'NOT ACTIVE'}</Text>
-                <Text style={{ color: active ? '#fff' : colors.textPrimary, fontWeight: '900', fontSize: 22, marginTop: 2 }}>
+                <Text style={{ color: 'rgba(255,255,255,0.85)', fontWeight: '800', fontSize: 12, letterSpacing: 1.5 }}>{active ? 'ACTIVE UNTIL' : 'NOT ACTIVE'}</Text>
+                <Text style={{ color: '#fff', fontWeight: '900', fontSize: 22, marginTop: 2 }}>
                   {active ? dateOf(status.expiresAt) : `$${HQ_PASS_USD} for ${HQ_PASS_DAYS} days`}
                 </Text>
               </View>
