@@ -22,7 +22,8 @@ import { DetailHero, ChapterRow, makeDetailStyles, formatCount, STATUS } from '.
 import { BOTTOM_NAV_CLEARANCE } from '../components/GlobalBottomNav';
 
 import { gelAlert } from '../components/gel/GelAlert';
-const FREE_CHAPTERS = 3; // indices 0–2 are always free
+import { FREE_CHAPTERS } from '../constants';
+// FREE_CHAPTERS (constants.js): indices 0–9 are always free
 
 /* ═════════════════════════════════════════════════════════════ screen ═══ */
 const NovelDetailScreen = () => {
@@ -193,13 +194,22 @@ const NovelDetailScreen = () => {
     }
 
     try {
-      const { data: payments, error: paymentsError } = await supabase
-        .from('chapter_payments')
-        .select('chapter_number')
-        .eq('wallet_address', activePublicKey)
-        .eq('novel_id', id);
-      if (paymentsError) throw paymentsError;
-      const ids = (payments || []).map((p) => String(p.chapter_number));
+      // The server answers with the same rules the reader uses: payments, the writer's
+      // badge, writer subscriptions, ad and story unlocks (chapter-text, access mode).
+      let ids = null;
+      const { data: access, error: accessError } = await supabase.functions.invoke('chapter-text', {
+        body: { novelId: id, access: true },
+      });
+      if (!accessError && Array.isArray(access?.open)) ids = access.open.map(String);
+      if (!ids) {
+        const { data: payments, error: paymentsError } = await supabase
+          .from('chapter_payments')
+          .select('chapter_number')
+          .eq('wallet_address', activePublicKey)
+          .eq('novel_id', id);
+        if (paymentsError) throw paymentsError;
+        ids = (payments || []).map((p) => String(p.chapter_number));
+      }
       setUnlockedChapters(ids);
       cacheSet(cacheKey, ids);
     } catch (e) {
@@ -266,7 +276,7 @@ const NovelDetailScreen = () => {
     setSavingOffline(true);
     try {
       // The text of the free + unlocked chapters, from the server (it only sends what this reader may open).
-      const wanted = [...new Set(['0', '1', '2', ...unlockedChapters.map(String)])];
+      const wanted = [...new Set([...Array.from({ length: FREE_CHAPTERS }, (_, i) => String(i)), ...unlockedChapters.map(String)])];
       const t = await fetchChapterTexts(novel.id, wanted);
       if (!t.ok) throw new Error(t.error || 'Couldn’t download the chapters');
       await saveNovelForOffline({ ...novel, chaptercontents: t.contents }, unlockedChapters, userId);
@@ -289,8 +299,8 @@ const NovelDetailScreen = () => {
   const handleNavigation = async (screen, params) => {
     const chapterNum = params?.chapterId ? parseInt(params.chapterId, 10) : null;
 
-    // First 3 chapters (indices 0, 1, 2) are ALWAYS free - no wallet check needed
-    if (chapterNum !== null && chapterNum <= 2) {
+    // First 10 chapters (indices 0–9) are ALWAYS free - no wallet check needed
+    if (chapterNum !== null && chapterNum < FREE_CHAPTERS) {
       navigation.navigate(screen, params);
       return;
     }

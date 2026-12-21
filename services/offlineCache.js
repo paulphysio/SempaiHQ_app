@@ -2,6 +2,7 @@
 
 import * as FileSystem from 'expo-file-system';
 import { Platform } from 'react-native';
+import { FREE_CHAPTERS } from '../constants';
 
 // Browsers have no app file storage: offline downloads are Android-only.
 const IS_WEB = Platform.OS === 'web';
@@ -80,9 +81,9 @@ export async function saveNovelForOffline(novel, unlockedChapters, userId) {
     console.log('Total chaptercontents available:', Object.keys(chaptercontents).length);
     console.log('Unlocked chapters provided:', unlockedChapters.length, unlockedChapters);
 
-    // Always save first 3 chapters (indices 0, 1, 2)
-    console.log('\nFirst 3 chapters (always free):');
-    for (let i = 0; i < 3; i++) {
+    // Always save the free chapters (indices 0–9)
+    console.log('\nFree chapters (always free):');
+    for (let i = 0; i < FREE_CHAPTERS; i++) {
       const chapterId = String(i);
       if (chaptercontents[chapterId]) {
         const chapter = {
@@ -104,8 +105,8 @@ export async function saveNovelForOffline(novel, unlockedChapters, userId) {
     console.log('\nAdditional unlocked chapters:');
     for (const chapterId of unlockedChapters) {
       const chapterNum = parseInt(chapterId, 10);
-      if (chapterNum <= 2) {
-        console.log(`  - Chapter ${chapterId}: Skipped (already in first 3 free chapters)`);
+      if (chapterNum < FREE_CHAPTERS) {
+        console.log(`  - Chapter ${chapterId}: Skipped (already in the free chapters)`);
         continue;
       }
       if (chaptercontents[chapterId]) {

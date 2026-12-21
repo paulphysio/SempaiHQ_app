@@ -3,7 +3,7 @@
 // The text lives in novels.chaptercontents, which the public can no longer read directly
 // (that let anyone copy every paid chapter). Same rules as the reader (ChapterScreen.checkAccess):
 //
-//   · chapters 0, 1, 2 are free for everyone (no sign-in needed)
+//   · chapters 0–9 (1–10) are free for everyone (no sign-in needed)
 //   · the novel's author and admins read everything
 //   · a recorded payment (chapter_payments) from any of the reader's wallets
 //   · an ad unlock (ad_based_unlocks)
@@ -14,6 +14,7 @@
 //
 // POST { novelId, chapters: ["3", "4"] }  → { contents: { "3": "…" }, locked: ["4"], chapters: [every chapter number] }
 // POST { novelId, all: true }             → { contents: { …every chapter… } }  (author / admin only)
+// POST { novelId, access: true }          → { open: ["0", "1", …] } which chapters this reader may open (no text)
 import { serve } from "https://deno.land/std@0.224.0/http/server.ts";
 import { withCors } from "../_shared/cors.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.106.1";
@@ -22,7 +23,7 @@ const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE_KEY = (Deno.env.get("SB_SECRET_KEY") || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")) || "";
 const admin = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 
-const FREE_CHAPTERS = 3; // chapters 0, 1, 2
+const FREE_CHAPTERS = 10; // chapters 0–9 (shown as 1–10) are free for everyone
 const MAX_CHAPTERS_PER_CALL = 200; // a whole novel for an offline download
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -128,6 +129,16 @@ serve(withCors(async (req) => {
     if (body?.all) {
       if (!isOwner) return json({ error: "Only the author can open every chapter" }, 403);
       return json({ contents: all, chapters: Object.keys(all) }); // same shape as stored (the editor keeps an array)
+    }
+
+    // Which chapters can this reader open? Drives the padlocks on the novel page (no text sent).
+    if (body?.access) {
+      const keys = Object.keys(all).filter((k) => all[k] != null && /^\d{1,5}$/.test(k));
+      if (isOwner) return json({ open: keys });
+      const free = keys.filter((k) => Number(k) < FREE_CHAPTERS);
+      const rest = keys.filter((k) => Number(k) >= FREE_CHAPTERS).map(Number);
+      const opened = me && rest.length ? await allowedChapters(me, novel, rest) : new Set<number>();
+      return json({ open: [...free, ...rest.filter((n) => opened.has(n)).map(String)] });
     }
 
     // Reading ticket (proof of reading): only for a signed-in reader who may open this chapter.

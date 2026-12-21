@@ -28,6 +28,7 @@ import { EmbeddedWalletContext } from '../components/ConnectButtonEnhanced';
 import { useGoogleAuth } from '../components/GoogleAuthProvider';
 import { getKaitoStyles } from '../styles/KaitoStyles';
 import Orientation from 'react-native-orientation-locker';
+import { restoreScreenMode } from '../services/screenMode';
 // Import new React Native components
 import Navbar from '../components/KaitoAdventure/Navbar';
 import PlayerStats from '../components/KaitoAdventure/PlayerStats';
@@ -509,7 +510,7 @@ const KaitoAdventureScreen = () => {
       Orientation.lockToLandscape();
 
       return () => {
-        Orientation.lockToPortrait();
+        restoreScreenMode(); // back to the reader's chosen screen mode
       };
     }, [])
   );

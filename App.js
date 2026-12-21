@@ -52,6 +52,7 @@ import WalletLogViewer from './components/WalletLogViewer';
 import { withScreenBoundary } from './components/ScreenBoundary';
 import WalletSecurityGate from './components/wallet/WalletSecurityGate';
 import { startHeartbeat } from './services/heartbeat';
+import { initScreenMode } from './services/screenMode';
 
 // Every screen gets its own crash guard (see components/ScreenBoundary).
 const GuardedHome = withScreenBoundary(HomeScreen, 'Home');
@@ -207,9 +208,10 @@ const MainApp = () => {
   const [isSystemUiVisible, setIsSystemUiVisible] = useState(false);
   const [isStatusBarHidden, setIsStatusBarHidden] = useState(true); // State for StatusBar visibility
 
-  // Lock to portrait by default for all screens
+  // Portrait by default; the hidden Screen mode switch on Home can change it (services/screenMode).
   useEffect(() => {
     Orientation.lockToPortrait();
+    initScreenMode().catch(() => {});
   }, []);
 
   return (

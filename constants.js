@@ -38,6 +38,11 @@ export const SMP_DECIMALS = 6;
 export const AMETHYST_DECIMALS = 6;
 export const USDC_DECIMALS = 6;
 export const SKR_DECIMALS = 6;
+
+// Free chapters on every title (Triumph, 2026-12-20): chapters 1–10 free for everyone, so new
+// readers can decide if they love an author before paying. Novels: indices 0–9; comics: the
+// first 10 chapters by number. The servers (chapter-text, manga-chapter-pages) use the same 10.
+export const FREE_CHAPTERS = 10;
 export const LAMPORTS_PER_SOL = 1_000_000_000;
 
 // Web API URL for fetching fallback SMP price

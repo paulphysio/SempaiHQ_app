@@ -10,6 +10,14 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.106.1";
 
 const SIGNED_URL_TTL_SECONDS = 3600; // 1 hour
 const PREVIEW_PAGES = 5; // free preview: first N pages of the first chapter
+const FREE_CHAPTERS = 10; // the first 10 chapters of every series are free for everyone (Triumph, 2026-12-20)
+
+/** Is this one of the series' first FREE_CHAPTERS chapters (by chapter number)? */
+async function isFreeChapter(mangaId: string, chapterId: string): Promise<boolean> {
+  const { data } = await supabaseAdmin.from("manga_chapters").select("id")
+    .eq("manga_id", mangaId).order("chapter_number", { ascending: true }).limit(FREE_CHAPTERS);
+  return (data || []).some((c: any) => c.id === chapterId);
+}
 
 const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
 const supabaseAdminKey = (Deno.env.get("SB_SECRET_KEY") || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")) || "";
@@ -129,9 +137,8 @@ serve(withCors(async (req) => {
       .then(throwOnError);
     if (!chapter) return new Response(JSON.stringify({ error: "Chapter not found" }), { status: 404 });
 
-    // All manga is premium: every chapter requires a subscription, chapter
-    // unlock, or recorded payment. Exception: the first chapter of a series
-    // returns a short preview so readers can try before buying.
+    // Chapters 1–10 of every series are free. After that a chapter needs a subscription,
+    // chapter unlock, or recorded payment.
     // Reading ticket (proof of reading): signed-in readers with full access only — the sign-in
     // token decides who they are (never a wallet address in the request).
     // POST { chapterId, readTicket: true } → { ticket } (no pages).
@@ -147,7 +154,7 @@ serve(withCors(async (req) => {
         if (data?.length === 1) me = data[0].id;
       }
       if (!me) return new Response(JSON.stringify({ error: "Sign in to earn reading points" }), { status: 401 });
-      if (!(await hasAccess(me, chapter.manga_id, chapterId))) {
+      if (!(await isFreeChapter(chapter.manga_id, chapterId)) && !(await hasAccess(me, chapter.manga_id, chapterId))) {
         return new Response(JSON.stringify({ error: "This chapter is locked", locked: true }), { status: 402 });
       }
       const { count } = await supabaseAdmin.from("manga_pages")
@@ -162,7 +169,7 @@ serve(withCors(async (req) => {
     }
 
     const userId = await resolveUserId(req);
-    let allowed = await hasAccess(userId, chapter.manga_id, chapterId);
+    let allowed = (await isFreeChapter(chapter.manga_id, chapterId)) || (await hasAccess(userId, chapter.manga_id, chapterId));
     let preview = false;
 
     if (!allowed) {

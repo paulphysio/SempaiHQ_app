@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, ActivityIndicator, Image, ImageBackground, Pres
 import { useNavigation, useFocusEffect, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Orientation from 'react-native-orientation-locker';
+import { restoreScreenMode } from '../services/screenMode';
 import { Audio } from 'expo-av';
 import { Connection, PublicKey } from '@solana/web3.js';
 import { getAssociatedTokenAddress } from '@solana/spl-token';
@@ -645,7 +646,7 @@ const KaijiScreen = () => {
     useCallback(() => {
       Orientation.lockToLandscape();
       return () => {
-        Orientation.lockToPortrait();
+        restoreScreenMode(); // back to the reader's chosen screen mode
       };
     }, [])
   );

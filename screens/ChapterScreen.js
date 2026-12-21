@@ -54,6 +54,7 @@ import { ActionButton, makeDetailStyles } from '../components/detail/DetailKit';
 import { Page, PageHeader, Card, Field, TextField } from '../components/page/PageKit';
 import { radius, space } from '../theme/tokens';
 import { GelModal, GelInset, GelRow } from '../components/gel/GelKit';
+import { FREE_CHAPTERS } from '../constants';
 
 const { height, width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -1766,9 +1767,9 @@ const ChapterScreen = () => {
     // Reset to locked state while checking access
     setIsLocked(true);
 
-    // First 3 chapters (indices 0, 1, 2) are free for all users - no wallet required
-    if (chapterNum >= 0 && chapterNum <= 2) {
-      if (__DEV__) console.log('[checkAccess] First 3 chapters are free, unlocking:', chapterNum);
+    // First FREE_CHAPTERS chapters (indices 0–9) are free for all users - no wallet required
+    if (chapterNum >= 0 && chapterNum < FREE_CHAPTERS) {
+      if (__DEV__) console.log('[checkAccess] First 10 chapters are free, unlocking:', chapterNum);
       setIsLocked(false);
       setCanUnlockNextThree(true);
       setIsAdvanceChapter(false);
@@ -1800,9 +1801,9 @@ const ChapterScreen = () => {
     }
 
     try {
-      // First 3 chapters (indices 0, 1, 2) are free for all users - no wallet required
-      if (chapterNum >= 0 && chapterNum <= 2) {
-        if (__DEV__) console.log('[checkAccess] First 3 chapters are free, unlocking:', chapterNum);
+      // First FREE_CHAPTERS chapters (indices 0–9) are free for all users - no wallet required
+      if (chapterNum >= 0 && chapterNum < FREE_CHAPTERS) {
+        if (__DEV__) console.log('[checkAccess] First 10 chapters are free, unlocking:', chapterNum);
         setIsLocked(false);
         setCanUnlockNextThree(true);
         setIsAdvanceChapter(false);
@@ -1936,8 +1937,8 @@ const ChapterScreen = () => {
 
   const shouldShowContent = useMemo(() => {
     const chapterNum = parseInt(chapterId, 10);
-    // First 3 chapters are free for all users
-    if (chapterNum >= 0 && chapterNum <= 2) return true;
+    // First 10 chapters are free for all users
+    if (chapterNum >= 0 && chapterNum < FREE_CHAPTERS) return true;
     if (!isWalletConnected) return false;
     if (isUnlockedViaSubscription) return true;
     // Don't show content if still loading or locked
@@ -2510,9 +2511,9 @@ const ChapterScreen = () => {
         })();
       }
 
-      // First 3 chapters (indices 0, 1, 2) are free - unlock immediately even without wallet
-      if (chapterNum >= 0 && chapterNum <= 2) {
-        if (__DEV__) console.log('[ChapterScreen] First 3 chapters are free, unlocking:', chapterNum);
+      // First 10 chapters (indices 0–9) are free - unlock immediately even without wallet
+      if (chapterNum >= 0 && chapterNum < FREE_CHAPTERS) {
+        if (__DEV__) console.log('[ChapterScreen] First 10 chapters are free, unlocking:', chapterNum);
         setIsLocked(false);
         setCanUnlockNextThree(true);
         setIsAdvanceChapter(false);
@@ -2537,8 +2538,8 @@ const ChapterScreen = () => {
     if (!loading && novel && !isLocked && readingMode === 'paid' && isWalletConnected && !hasReadChapter) {
       const chapterNum = parseInt(chapterId, 10);
       // Don't process payment for first 3 chapters (indices 0, 1, 2)
-      if (chapterNum >= 0 && chapterNum <= 2) {
-        if (__DEV__) console.log('[ChapterScreen] First 3 chapters are free, skipping payment');
+      if (chapterNum >= 0 && chapterNum < FREE_CHAPTERS) {
+        if (__DEV__) console.log('[ChapterScreen] First 10 chapters are free, skipping payment');
         return;
       }
       // Don't process payment for offline chapters
@@ -2939,7 +2940,7 @@ const ChapterScreen = () => {
         </Text>
         <Text style={rs.lockSub}>
           {needsWallet
-            ? 'The first three chapters are free. Connect your wallet to read the rest and earn points as you go.'
+            ? 'The first ten chapters are free. Connect your wallet to read the rest and earn points as you go.'
             : isAdvanceChapter
             ? `Read it before anyone else. ${lockedMessage}`
             : lockedMessage}

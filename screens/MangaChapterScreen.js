@@ -56,6 +56,7 @@ import MangaCommentSection from '../components/MangaCommentSection';
 import ChapterTipJar from '../components/ChapterTipJar';
 import { useOnline } from '../hooks/useOnline';
 import { getOfflineChapter } from '../services/mangaOffline';
+import { FREE_CHAPTERS } from '../constants';
 import { useTheme } from '../context/ThemeContext';
 import pioneerBadge from '../assets/badges/pioneer.webp';
 import {
@@ -524,6 +525,21 @@ const MangaChapterScreen = () => {
     if (userId && mangaData?.user_id && userId === mangaData.user_id) {
       setIsLocked(false);
       return;
+    }
+    // Chapters 1–10 of every series are free for everyone (the server serves them too).
+    if (mangaData?.id && chapterData?.id) {
+      try {
+        const { data: firstTen } = await supabase
+          .from('manga_chapters')
+          .select('id')
+          .eq('manga_id', mangaData.id)
+          .order('chapter_number', { ascending: true })
+          .limit(FREE_CHAPTERS);
+        if ((firstTen || []).some((c) => String(c.id) === String(chapterData.id))) {
+          setIsLocked(false);
+          return;
+        }
+      } catch { /* fall through to the usual checks */ }
     }
     if (!mangaData || !chapterData || !isWalletConnected) {
       console.log('checkAccess: Missing data or wallet not connected');

@@ -17,6 +17,7 @@ import { space } from '../theme/tokens';
 import { DetailHero, ChapterRow, TagRow, makeDetailStyles, STATUS, formatCount } from '../components/detail/DetailKit';
 import { BOTTOM_NAV_CLEARANCE } from '../components/GlobalBottomNav';
 import { gelAlert } from '../components/gel/GelAlert';
+import { FREE_CHAPTERS } from '../constants';
 import { useOnline } from '../hooks/useOnline';
 import {
   MANGA_OFFLINE_SUPPORTED,
@@ -59,6 +60,44 @@ const MangaDetailScreen = () => {
   const [savedIds, setSavedIds] = useState(() => new Set());
   const [dl, setDl] = useState(null); // { done, total } while downloading
   const stopDl = useRef(false);
+
+  // Chapters this reader can already open ('all' or a Set of chapter ids), so owned
+  // chapters show unlocked instead of a padlock. Same checks as the reader screen.
+  const [openChapters, setOpenChapters] = useState(null);
+  useEffect(() => {
+    if (!userId || !id || !manga) {
+      setOpenChapters(null);
+      return undefined;
+    }
+    let alive = true;
+    (async () => {
+      try {
+        if (manga.user_id === userId) return alive && setOpenChapters('all');
+        const nowIso = new Date().toISOString();
+        const [subs, unlocks, payments] = await Promise.all([
+          supabase.from('manga_subscriptions').select('id').eq('user_id', userId).eq('manga_id', id).gt('expires_at', nowIso).limit(1),
+          supabase.from('unlocked_manga_chapters').select('chapter_id, expires_at').eq('user_id', userId).eq('manga_id', id),
+          wallet?.publicKey
+            ? supabase.from('user_payments').select('chapter_id').eq('user_wallet', String(wallet.publicKey)).eq('manga_id', id)
+            : Promise.resolve({ data: [] }),
+        ]);
+        if (!alive) return;
+        if (subs.data?.length) return setOpenChapters('all');
+        const live = (unlocks.data || []).filter((u) => !u.expires_at || u.expires_at > nowIso);
+        if (live.some((u) => u.chapter_id == null)) return setOpenChapters('all');
+        setOpenChapters(new Set([...live.map((u) => String(u.chapter_id)), ...(payments.data || []).map((p) => String(p.chapter_id))]));
+      } catch {
+        if (alive) setOpenChapters(null);
+      }
+    })();
+    return () => { alive = false; };
+  }, [userId, id, manga, wallet?.publicKey]);
+  // Chapters 1–10 are free for everyone.
+  const freeIds = useMemo(() => new Set(chapters.slice(0, FREE_CHAPTERS).map((c) => String(c.id))), [chapters]);
+  const isOpen = useCallback(
+    (chapterId) => openChapters === 'all' || (openChapters instanceof Set && openChapters.has(String(chapterId))),
+    [openChapters]
+  );
 
   const loadSaved = useCallback(async () => {
     const entry = await getMangaDownload(id).catch(() => null);
@@ -402,7 +441,7 @@ const MangaDetailScreen = () => {
               <ChapterRow
                 number={item.chapter_number}
                 title={item.title || `Chapter ${item.chapter_number}`}
-                state={resume ? 'resume' : item.is_premium ? 'premium' : 'free'}
+                state={resume ? 'resume' : freeIds.has(String(item.id)) ? 'free' : isOpen(item.id) || savedIds.has(String(item.id)) ? 'unlocked' : 'premium'}
                 resumePct={resumePct}
                 badge={savedIds.has(String(item.id)) ? { icon: 'download', label: 'Saved' } : undefined}
                 onPress={() => openChapter(item.id)}

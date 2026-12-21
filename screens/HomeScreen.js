@@ -26,6 +26,8 @@ import { getCachedNovelsOffline, isErrorNetworkError, clearOldCache, clearCorrup
 import { useTheme } from '../context/ThemeContext';
 import ScreenSkeleton, { HOME } from '../components/ScreenSkeleton';
 import { EmptyState } from '../components/ui';
+import { GelModal } from '../components/gel/GelKit';
+import { SCREEN_MODES, SCREEN_MODE_SUPPORTED, getScreenMode, setScreenMode } from '../services/screenMode';
 import GelOrb from '../components/nav/GelOrb';
 import { ActionButton, makeDetailStyles, formatCount } from '../components/detail/DetailKit';
 import { PosterCard, SectionHeader, useGridWidth } from '../components/page/PageKit';
@@ -49,10 +51,10 @@ const SPOT_GAP = space.md;
 const EXPLORE = [
   { key: 'kaiji', title: 'Kaiji', desc: 'Card battles — stake and win SKR', icon: 'chess-knight', path: 'Kaiji', requiresWallet: true, image: require('../assets/kaiji/kaiji.png'), coin: { logo: require('../assets/images/skr-logo.png'), label: 'SKR' } },
   { key: 'dao', title: 'DAO Governance', desc: 'Vote on what SempaiHQ builds next', icon: 'landmark', path: 'DAOGovernance', requiresWallet: true, image: require('../assets/images/dao-hero.jpg') },
-  { key: 'bazaar', title: 'Bazaar', desc: 'Buy and sell indie books', icon: 'store', path: 'Bazaar', requiresWallet: false, image: require('../assets/images/novel-3.jpg') },
-  { key: 'kiss', title: 'Start Here', desc: 'How SempaiHQ works', icon: 'compass', path: 'KeepItSimple', requiresWallet: false, image: require('../assets/images/novel-4.jpg') },
+  { key: 'bazaar', title: 'Bazaar', desc: 'Buy and sell indie books', icon: 'store', path: 'Bazaar', requiresWallet: false, image: require('../assets/bazaar.png'), fit: 'contain', backdrop: ['#4A1D0A', '#9A3412', '#F36316'] },
+  { key: 'kiss', title: 'Start Here', desc: 'How SempaiHQ works', icon: 'compass', path: 'KeepItSimple', requiresWallet: false, image: require('../assets/images/hoard-dragon.jpg') },
   // full width, under the grid: open your own PDFs and EPUBs
-  { key: 'reader', title: 'Reader', desc: 'Open your own PDFs and EPUBs — they stay on this phone', icon: 'book-reader', path: 'Reader', requiresWallet: false, wide: true, image: require('../assets/images/novel-2.jpg') },
+  { key: 'reader', title: 'Reader', desc: 'Open your own PDFs and EPUBs — they stay on this phone', icon: 'book-reader', path: 'Reader', requiresWallet: false, wide: true, image: require('../assets/images/hoard-dragon-wing.jpg') },
 ];
 
 /* ───────────────────────────── pieces ───────────────────────────── */
@@ -176,7 +178,14 @@ const ExploreTile = ({ item, locked, onPress, styles, colors, isDark, width }) =
     accessibilityLabel={`${item.title}. ${item.desc}${locked ? '. Requires a wallet' : ''}`}
   >
     <View style={styles.tileArt}>
-      <Image source={item.image} style={styles.fill} resizeMode="cover" />
+      {item.backdrop ? (
+        <LinearGradient colors={item.backdrop} start={{ x: 0, y: 1 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
+      ) : null}
+      <Image
+        source={item.image}
+        style={item.fit === 'contain' ? [styles.fill, { transform: [{ scale: 0.86 }, { translateY: -6 }] }] : styles.fill}
+        resizeMode={item.fit === 'contain' ? 'contain' : 'cover'}
+      />
       <LinearGradient
         colors={['rgba(0,0,0,0)', isDark ? 'rgba(21,22,31,0.55)' : 'rgba(255,255,255,0.45)', colors.bgCard]}
         locations={[0.35, 0.75, 1]}
@@ -238,6 +247,8 @@ const Home = () => {
   const [userId, setUserId] = useState(null);
   const [continueItems, setContinueItems] = useState([]);
   const [spotIndex, setSpotIndex] = useState(0);
+  const [modeOpen, setModeOpen] = useState(false); // hidden Screen mode sheet (long-press the footer)
+  const [modeNow, setModeNow] = useState('portrait');
   const isMounted = useRef(true);
   const contentFade = useRef(new Animated.Value(0)).current;
   const revealed = useRef(false);
@@ -830,8 +841,44 @@ const Home = () => {
           ))}
         </View>
 
-        <Text style={styles.footer}>© {new Date().getFullYear()} SempaiHQ</Text>
+        {/* Hidden switch: long-press the sign-off for Screen mode (landscape for tablets / screen grabs). */}
+        <Pressable
+          onLongPress={SCREEN_MODE_SUPPORTED ? () => { setModeNow(getScreenMode()); setModeOpen(true); } : undefined}
+          delayLongPress={600}
+          accessibilityLabel="SempaiHQ"
+          accessibilityHint={SCREEN_MODE_SUPPORTED ? 'Long press for screen mode' : undefined}
+        >
+          <Text style={styles.footer}>© {new Date().getFullYear()} SempaiHQ</Text>
+        </Pressable>
       </Animated.ScrollView>
+      <GelModal visible={modeOpen} onClose={() => setModeOpen(false)} variant="sheet" title="Screen mode" subtitle="You found it. Turn the app sideways for tablets and wide screen grabs.">
+        <View style={{ marginTop: 10, gap: 10 }}>
+          {SCREEN_MODES.map((m) => {
+            const on = modeNow === m.key;
+            return (
+              <Pressable
+                key={m.key}
+                onPress={() => { setScreenMode(m.key); setModeNow(m.key); setModeOpen(false); }}
+                style={({ pressed }) => [{
+                  flexDirection: 'row', alignItems: 'center', gap: 14, padding: 14, borderRadius: 18,
+                  backgroundColor: on ? `rgba(${colors.accentRgb},0.14)` : isDark ? 'rgba(255,255,255,0.04)' : `rgba(${colors.accentRgb},0.04)`,
+                  borderWidth: 1, borderColor: on ? colors.accent : isDark ? 'rgba(255,255,255,0.08)' : `rgba(${colors.accentRgb},0.12)`,
+                }, pressed && { opacity: 0.85 }]}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on }}
+              >
+                <FontAwesome5 name={m.icon} size={18} color={on ? colors.accent : colors.textSecondary} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: 15 }}>{m.label}</Text>
+                  <Text style={{ color: colors.textMuted, fontSize: 12.5, marginTop: 2 }}>{m.desc}</Text>
+                </View>
+                {on ? <FontAwesome5 name="check-circle" size={18} color={colors.accent} solid /> : null}
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={{ height: 18 }} />
+      </GelModal>
       <PassPromo enabled={isOnline !== false && (isWalletConnected || !!session?.user?.id)} onOpen={() => navigation.navigate('HQPass')} />
     </View>
   );
