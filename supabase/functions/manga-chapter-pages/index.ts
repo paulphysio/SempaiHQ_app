@@ -10,7 +10,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.106.1";
 
 const SIGNED_URL_TTL_SECONDS = 3600; // 1 hour
 const PREVIEW_PAGES = 5; // free preview: first N pages of the first chapter
-const FREE_CHAPTERS = 10; // the first 10 chapters of every series are free for everyone (Triumph, 2026-12-20)
+const FREE_CHAPTERS = 3; // the first 3 chapters of every series are free for everyone (Triumph, 2026-12-23; was 10)
 
 /** Is this one of the series' first FREE_CHAPTERS chapters (by chapter number)? */
 async function isFreeChapter(mangaId: string, chapterId: string): Promise<boolean> {

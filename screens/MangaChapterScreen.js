@@ -56,7 +56,7 @@ import MangaCommentSection from '../components/MangaCommentSection';
 import ChapterTipJar from '../components/ChapterTipJar';
 import { useOnline } from '../hooks/useOnline';
 import { getOfflineChapter } from '../services/mangaOffline';
-import { FREE_CHAPTERS } from '../constants';
+import { FREE_MANGA_CHAPTERS } from '../constants';
 import { useTheme } from '../context/ThemeContext';
 import pioneerBadge from '../assets/badges/pioneer.webp';
 import {
@@ -534,7 +534,7 @@ const MangaChapterScreen = () => {
           .select('id')
           .eq('manga_id', mangaData.id)
           .order('chapter_number', { ascending: true })
-          .limit(FREE_CHAPTERS);
+          .limit(FREE_MANGA_CHAPTERS);
         if ((firstTen || []).some((c) => String(c.id) === String(chapterData.id))) {
           setIsLocked(false);
           return;
