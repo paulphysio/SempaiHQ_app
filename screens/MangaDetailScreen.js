@@ -94,7 +94,7 @@ const MangaDetailScreen = () => {
     })();
     return () => { alive = false; };
   }, [userId, id, manga, wallet?.publicKey]);
-  // Chapters 1–3 are free for everyone.
+  // The first FREE_MANGA_CHAPTERS chapters are free for everyone.
   const freeIds = useMemo(() => new Set(chapters.slice(0, FREE_MANGA_CHAPTERS).map((c) => String(c.id))), [chapters]);
   const isOpen = useCallback(
     (chapterId) => openChapters === 'all' || (openChapters instanceof Set && openChapters.has(String(chapterId))),
