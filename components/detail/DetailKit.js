@@ -103,10 +103,11 @@ export const ChapterRow = React.memo(({ number, title, state, resumePct = 0, bad
       </View>
 
       <View style={styles.rowTrail}>
+        {/* closed padlock = needs unlocking; open padlock = free or yours to read */}
         <FontAwesome5
-          name={state === 'locked' || state === 'premium' ? 'lock' : 'chevron-right'}
-          size={state === 'locked' || state === 'premium' ? 12 : 11}
-          color={state === 'premium' ? colors.gold : muted ? colors.textMuted : colors.textSecondary}
+          name={state === 'locked' || state === 'premium' ? 'lock' : state === 'resume' ? 'chevron-right' : 'lock-open'}
+          size={state === 'resume' ? 11 : 12}
+          color={state === 'premium' ? colors.gold : muted ? colors.textMuted : state === 'resume' ? colors.textSecondary : tint}
           solid
         />
       </View>
